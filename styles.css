@@ -42,21 +42,79 @@ body.fln-text-edit .suggestion-popover { display: none !important; }
   inline-size: 1px; block-size: 1px; overflow: hidden; pointer-events: none;
 }
 .fln-base .fln-math-preview {
-  white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: anywhere; line-height: inherit;
+  /* Match the native text editor, including space on all four sides. */
+  box-sizing: border-box; width: 100%; min-width: 0;
+  padding: var(--metadata-input-padding);
+  font-size: var(--bases-table-font-size);
   max-width: 100%; overflow-x: auto; pointer-events: none;
 }
-.fln-base .fln-math-preview mjx-container[display="true"] { margin: 0.4em 0; text-align: left; }
+.fln-base .fln-math-preview mjx-container[display="true"] { margin: 0.4em 0.25em; text-align: left; }
 .fln-base .bases-td:focus-within .fln-math-source {
   display: block !important; position: static; opacity: 1;
   inline-size: auto; block-size: auto; overflow: visible; pointer-events: auto;
 }
-.fln-base .bases-td:focus-within .fln-math-preview { display: none !important; }
+.fln-base .bases-td:focus-within:not(:has(.fln-image :focus)) .fln-math-preview { display: none !important; }
+.fln-base .bases-td:has(.fln-image :focus) .fln-math-source { position: absolute; opacity: 0; inline-size: 1px; block-size: 1px; overflow: hidden; }
+.fln-image { display: block; width: fit-content; max-width: 100%; margin: 8px 0; pointer-events: auto; white-space: normal; }
+.fln-image img { display: block; max-width: 100%; height: auto; border-radius: 6px; }
+.fln-image-controls { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.fln-image-controls button { padding: 2px 6px; height: 24px; min-height: 24px; font-size: 13px; box-shadow: none; }
+.fln-image-controls input[type="range"] { width: 110px; height: 20px; }
+.fln-base .fln-image-controls { opacity: 0; transition: opacity .12s; }
+.fln-base .fln-image:hover .fln-image-controls, .fln-base .fln-image:focus-within .fln-image-controls { opacity: 1; }
+.fln-print .fln-image-controls { display: none; }
+.modal.fln-image-fullscreen {
+  width: calc(100vw - 24px); max-width: none;
+  height: calc(100vh - 24px); max-height: none;
+  padding: 36px 16px 16px; background: var(--background-primary);
+}
+.fln-image-fullscreen .modal-content {
+  display: flex; align-items: center; justify-content: center;
+  height: 100%; margin: 0; overflow: hidden;
+}
+.fln-image-fullscreen .modal-content img {
+  display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain;
+}
 /* Text editors always exist in Bases. Their presence alone does not mean editing. */
 
 /* Keep formulas in the surrounding sentence; line breaks come only from the text. */
 .fln-base .fln-math-preview mjx-container {
-  display: inline-block; margin: 0 0.1em; vertical-align: middle;
+  display: inline-block; margin: 0.12em 0.25em; vertical-align: middle;
+  font-size: 100% !important;
 }
+
+/* Measure each entry's natural content height, without clipping its text. */
+.fln-auto-rows .bases-tbody .bases-td {
+  height: auto; min-height: 30px; max-height: none; align-items: flex-start;
+  align-self: flex-start; top: 0; bottom: auto;
+  padding-block: 5px;
+  white-space: normal; overflow: visible;
+}
+.fln-auto-rows .bases-tbody .bases-table-cell,
+.fln-auto-rows .bases-tbody .bases-metadata-value:not(.fln-math-source),
+.fln-auto-rows .bases-tbody .bases-rendered-value,
+.fln-auto-rows .bases-tbody .metadata-input-longtext {
+  height: auto; max-height: none; white-space: pre-wrap !important;
+  overflow-wrap: anywhere; overflow: visible !important;
+  text-overflow: clip; -webkit-line-clamp: unset;
+}
+.fln-auto-rows .fln-math-preview { overflow: visible; }
+.fln-auto-rows .bases-td:not(:focus-within) .fln-math-source {
+  contain: strict; height: 1px !important; width: 1px !important;
+  min-height: 0 !important; overflow: hidden !important;
+}
+.fln-base .fln-math-preview strong, .fln-print strong { font-weight: 700; }
+.fln-math-preview .fln-formatted-line, .fln-print .fln-formatted-line {
+  min-height: 1lh; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.fln-math-preview .fln-indented-line, .fln-print .fln-indented-line {
+  display: grid; grid-template-columns: minmax(max-content, 0.7em) minmax(0, 1fr);
+  margin-inline-start: 1.25em; align-items: baseline;
+}
+.fln-line-marker { white-space: nowrap; }
+.fln-line-content { min-width: 0; }
+.fln-indented-line:has(mjx-container) { column-gap: 0.35em; }
 
 /* Glass surfaces, confined to this database and its own dialogs. */
 .fln-shell, .fln-glass-modal {
@@ -74,6 +132,10 @@ body.fln-text-edit .suggestion-popover { display: none !important; }
   --bases-table-header-weight: 450;
   --bases-table-font-size: var(--font-small);
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
+}
+.fln-base .bases-tbody .bases-td:is([data-property="note.Fehlerbeschreibung"], [data-property="Fehlerbeschreibung"]) {
+  --bases-table-font-size: var(--fln-font-size, var(--font-small));
+  font-size: var(--bases-table-font-size);
 }
 .theme-dark .fln-shell, .theme-dark .fln-glass-modal {
   --fln-highlight: rgba(255,255,255,.12);
@@ -149,6 +211,7 @@ body.fln-text-edit .suggestion-popover { display: none !important; }
 .fln-subject-row { display: flex; gap: 16px; align-items: center; justify-content: space-between; min-height: 48px; border-bottom: 1px solid var(--fln-edge); }
 .fln-subject-row button { background: transparent; box-shadow: none; color: var(--text-muted); font-size: 12px; }
 .fln-subject-row button:hover { color: var(--text-normal); background: color-mix(in srgb, var(--text-normal) 4%, transparent); }
+.fln-subject-row .fln-subject-color { margin-inline-start: auto; width: 32px; height: 28px; padding: 2px; cursor: pointer; flex-shrink: 0; }
 .fln-hidden-subject { display: none !important; }
 @media (prefers-reduced-transparency: reduce) {
   .fln-shell, .fln-glass-modal { --fln-glass: var(--background-primary); }
@@ -156,7 +219,7 @@ body.fln-text-edit .suggestion-popover { display: none !important; }
 }
 
 /* A shared inner edge for toolbar and table; no padding added to the virtual viewport. */
-.fln-shell { min-inline-size: 0; overflow: hidden; }
+.fln-shell { min-inline-size: 0; min-block-size: 0; overflow-x: hidden; overflow-y: auto; }
 .fln-shell .bases-header { box-sizing: border-box; max-inline-size: calc(100% - 28px); }
 .fln-shell .bases-view {
   padding: 0; margin: 0 14px 14px;
@@ -200,7 +263,7 @@ body.fln-text-edit .suggestion-popover { display: none !important; }
 /* PDF export: the print container stays off screen and is the only thing printed. */
 .fln-shell .fln-pdf { background: color-mix(in srgb, var(--background-primary) 60%, transparent); }
 @media screen {
-  body > .fln-print { position: fixed; left: -100000px; top: 0; width: 720px; }
+  body > .fln-print { position: fixed; left: -100000px; top: 0; width: 717px; }
 }
 .fln-print {
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
@@ -209,21 +272,27 @@ body.fln-text-edit .suggestion-popover { display: none !important; }
 }
 .fln-print h1 { font-size: 20px; font-weight: 600; letter-spacing: -.02em; margin: 0 0 2px; }
 .fln-print .fln-print-meta { font-size: 11px; color: #6e6e73; margin-bottom: 14px; }
-.fln-print table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 10.5px; line-height: 1.45; }
+.fln-print table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 10px; line-height: 1.45; }
 .fln-print thead { display: table-header-group; }
 .fln-print th {
   text-align: left; font-weight: 500; color: #6e6e73;
-  padding: 6px 8px; border-bottom: 1px solid #d2d2d7;
+  padding: 6px 4px; border-bottom: 1px solid #d2d2d7;
 }
-.fln-print td { padding: 7px 8px; border-bottom: 1px solid #e5e5ea; vertical-align: top; overflow-wrap: anywhere; }
+.fln-print td { padding: 8px 4px; border-bottom: 1px solid #e5e5ea; vertical-align: top; overflow-wrap: anywhere; }
+.fln-print td:not([data-print-property="fehlerbeschreibung"]) { font-size: 9px; overflow-wrap: normal; word-break: normal; }
+.fln-print td:is([data-print-property="datum"], [data-print-property="klausur"], [data-print-property="status"]) { white-space: nowrap; }
+.fln-print td[data-print-property="fach"] .fln-print-chip { white-space: normal; overflow-wrap: anywhere; border-radius: 5px; }
 .fln-print tr { break-inside: avoid; }
 .fln-print .fln-print-group td { font-weight: 600; background: #f5f5f7; }
 .fln-print .fln-print-chip {
   display: inline-flex; align-items: center; gap: 4px; margin: 0 3px 3px 0;
-  padding: 1px 7px; border-radius: 999px; max-width: 100%; box-sizing: border-box; background: #ececee;
+  padding: 2px 5px; border-radius: 5px; max-width: 100%; box-sizing: border-box; background: #ececee; white-space: nowrap;
 }
-.fln-print .fln-print-dot { width: 6px; height: 6px; border-radius: 50%; }
-.fln-print mjx-container { display: inline-block; margin: 0 .1em; vertical-align: middle; }
+.fln-print .fln-print-dot { width: 5px; height: 5px; flex-shrink: 0; border-radius: 50%; }
+.fln-print mjx-container {
+  display: inline-block; margin: 0.12em 0.25em; vertical-align: middle;
+  font-size: 100% !important;
+}
 
 /* Quick filter button: tinted while a filter is active. */
 .fln-shell .fln-filter { background: color-mix(in srgb, var(--background-primary) 60%, transparent); }
@@ -252,4 +321,71 @@ body.fln-text-edit .suggestion-popover { display: none !important; }
 @container bases-header (width < 700px) {
   .fln-shell .fln-new .fln-tool-label { display: none; }
   .fln-shell .fln-new { padding: 0 8px; }
+}
+
+table.fln-description-table {
+  border-collapse: collapse;
+  max-width: 100%;
+  white-space: normal;
+}
+table.fln-description-table > :is(thead, tbody) > tr > :is(th, td) {
+  border: 1px solid var(--background-modifier-border, #ccc);
+  padding: .3em .6em;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.fln-filter-panel {
+  position: fixed;
+  z-index: var(--layer-popover, 30);
+  width: min(250px, 95vw);
+  max-height: 65vh;
+  overflow: auto;
+  padding: 10px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  box-shadow: var(--shadow-s);
+}
+.fln-filter-panel strong, .fln-filter-panel label { display: flex; align-items: center; gap: 8px; padding: 4px; }
+.fln-filter-panel label { cursor: pointer; }
+.fln-filter-panel label:hover { background: var(--background-modifier-hover); }
+.fln-filter-panel button { margin-top: 8px; }
+
+.fln-questions-view .markdown-source-view.mod-cm6 .cm-scroller,
+.fln-questions-view .markdown-preview-view {
+  font-size: calc(var(--font-text-size, 16px) * var(--fln-questions-scale, 1));
+}
+
+pre.fln-code, .fln-code-pair > code {
+  margin: .25em 0;
+  padding: .65em .9em;
+  border-radius: 6px;
+  background: #f7f7f8;
+  color: #24292f;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  font: .95em/1.5 var(--font-monospace, monospace);
+  print-color-adjust: exact;
+}
+pre.fln-code code { font: inherit; color: inherit; white-space: inherit; background: transparent; padding: 0; }
+:is(.fln-code, .fln-code-pair) .fln-keyword, :is(.fln-code, .fln-code-pair) .fln-operator { color: #963da8; }
+:is(.fln-code, .fln-code-pair) .fln-string, :is(.fln-code, .fln-code-pair) .fln-triple-quoted-string { color: #147046; }
+:is(.fln-code, .fln-code-pair) .fln-function, :is(.fln-code, .fln-code-pair) .fln-builtin, :is(.fln-code, .fln-code-pair) .fln-class-name { color: #1659ae; }
+:is(.fln-code, .fln-code-pair) .fln-number, :is(.fln-code, .fln-code-pair) .fln-boolean { color: #ad4b12; }
+:is(.fln-code, .fln-code-pair) .fln-comment { color: #64707c; font-style: italic; }
+
+.fln-code-pair { white-space: normal; line-height: 1.8; }
+.fln-code-pair > span {
+  font-weight: 800;
+  -webkit-text-stroke: .035em currentColor;
+}
+.fln-code-pair > code {
+  display: inline;
+  padding: .12em .35em;
+  border-radius: 4px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }

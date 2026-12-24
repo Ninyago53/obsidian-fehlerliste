@@ -1,4 +1,13 @@
-const { Plugin, Modal, Menu, Notice, TFile, normalizePath, setIcon, parseYaml, stringifyYaml, loadMathJax, renderMath, finishRenderMath } = require('obsidian');
+function moveImageLine(text, oldLine, newLine, direction = 0) {
+  const lines = text.split('\n');
+  const index = lines.indexOf(oldLine);
+  if (index < 0) throw new Error('Der Eintrag wurde inzwischen geändert. Bitte erneut versuchen.');
+  lines[index] = newLine;
+  const target = Math.max(0, Math.min(lines.length - 1, index + direction));
+  if (target !== index) { lines.splice(index, 1); lines.splice(target, 0, newLine); }
+  return lines.join('\n');
+}
+const { Plugin, Modal, loadPrism, Notice, TFile, normalizePath, setIcon, parseYaml, stringifyYaml, loadMathJax, renderMath, finishRenderMath } = require('obsidian');
 const ROOT = 'Fehlerliste-Notion';
 const SETUP_FILES = {
   "Fehlerliste-Notion/Fehlerliste.base": "filters:\n  and:\n    - 'file.ext == \"md\"'\n    - 'file.inFolder(\"Fehlerliste-Notion/Einträge\")'\nproperties:\n  note.Fehlerbeschreibung:\n    displayName: Fehler (Beschreibung)\n  note.Fach:\n    displayName: Fach\n  note.Klausur:\n    displayName: Klausur\n  note.Wo Fehler:\n    displayName: Wo fehler\n  note.Status:\n    displayName: status\n  note.Datum:\n    displayName: Datum\nviews:\n  - type: table\n    name: Fehlerliste\n    order:\n      - note.Fehlerbeschreibung\n      - note.Fach\n      - note.Klausur\n      - note.Wo Fehler\n      - note.Status\n      - note.Datum\n    sort:\n      - property: note.Datum\n        direction: DESC\n    rowHeight: medium\n    columnSize:\n      note.Fehlerbeschreibung: 500\n      note.Fach: 170\n      note.Klausur: 100\n      note.Wo Fehler: 130\n      note.Status: 110\n      note.Datum: 120\n",
@@ -7,6 +16,11 @@ const SETUP_FILES = {
 };
 const COLORS = {"Physik": ["hsl(272, 40%, 89%)", "hsl(272, 40%, 28%)", "hsl(272, 40%, 50%)"], "Informatik": ["hsl(6, 62%, 89%)", "hsl(6, 62%, 28%)", "hsl(6, 62%, 50%)"], "Allgemein": ["hsl(40, 5%, 89%)", "hsl(40, 5%, 28%)", "hsl(40, 5%, 50%)"], "Technische Mechanik": ["hsl(42, 60%, 89%)", "hsl(42, 60%, 28%)", "hsl(42, 60%, 50%)"], "Mathematik": ["hsl(210, 55%, 89%)", "hsl(210, 55%, 28%)", "hsl(210, 55%, 50%)"], "Elektrotechnik": ["hsl(145, 38%, 89%)", "hsl(145, 38%, 28%)", "hsl(145, 38%, 50%)"], "JA": ["hsl(5, 75%, 89%)", "hsl(5, 75%, 28%)", "hsl(5, 75%, 50%)"], "NEIN": ["hsl(145, 38%, 89%)", "hsl(145, 38%, 28%)", "hsl(145, 38%, 50%)"], "gravierend": ["hsl(5, 75%, 89%)", "hsl(5, 75%, 28%)", "hsl(5, 75%, 50%)"], "mid": ["hsl(42, 65%, 89%)", "hsl(42, 65%, 28%)", "hsl(42, 65%, 50%)"], "leicht": ["hsl(145, 38%, 89%)", "hsl(145, 38%, 28%)", "hsl(145, 38%, 50%)"]};
 const SUBJECTS = ["Physik", "Informatik", "Allgemein", "Technische Mechanik", "Mathematik", "Elektrotechnik"];
+function zoomStep(event) {
+  if (event.key === '+' || event.key === '=' || event.code === 'NumpadAdd') return 10;
+  if (event.key === '-' || event.code === 'NumpadSubtract') return -10;
+  return 0;
+}
 function today() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
@@ -29,18 +43,274 @@ const QUICK_FILTERS = { Fach: /^note\.Fach\.containsAny\((.*)\)$/, Klausur: /^no
 // Columns may be resized by hand, but together never wider than the visible table.
 const DESCRIPTION = 'note.Fehlerbeschreibung';
 const DESCRIPTION_MIN = 150;
+function inlineMath(source) {
+  // Keep the argument grouped so powers and nested fractions retain their scope.
+  return source.replace(/\\boxed\s*(?=\{)/g, '').trim().replace(/\s*\r?\n\s*/g, ' ');
+}
 function mathParts(text) {
-  const parts = []; let last = 0;
-  const pattern = /(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$/g;
+  const parts = [];
+  let last = 0;
+  const pattern = /(?<!\\)(?:\$\$([\s\S]+?)(?<!\\)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$(?![\s$])([^\n$]+?)(?<![\\\s])\$)/g;
   for (const match of text.matchAll(pattern)) {
     if (match.index > last) parts.push({ text: text.slice(last, match.index) });
-    parts.push({ math: match[1], original: match[0] });
+    parts.push({ math: inlineMath(match.slice(1).find(value => value !== undefined)), original: match[0] });
     last = match.index + match[0].length;
   }
   if (last < text.length) parts.push({ text: text.slice(last) });
   return parts;
 }
+function pastedMath(clipboard, doc) {
+  const plain = clipboard.getData('text/plain');
+  const html = clipboard.getData('text/html');
+  let text = plain;
+  if (/application\/x-tex|data-math=|data-latex=/i.test(html)) {
+    const template = doc.createElement('template');
+    template.innerHTML = html;
+    const root = template.content;
+    let found = false;
+    for (const node of root.querySelectorAll('[data-math], [data-latex], .katex, math')) {
+      if (!root.contains(node)) continue;
+      const source = node.querySelector('annotation[encoding="application/x-tex"]')?.textContent ||
+        node.dataset.latex || node.dataset.math;
+      if (!source) continue;
+      const wrapper = node.closest('.katex-display') || node;
+      wrapper.replaceWith('\\(' + source + '\\)');
+      found = true;
+    }
+    if (found) {
+      root.querySelectorAll('script,style').forEach(node => node.remove());
+      root.querySelectorAll('br').forEach(node => node.replaceWith('\n'));
+      root.querySelectorAll('p,div,li,tr,h1,h2,h3,pre').forEach(node => node.after('\n'));
+      text = root.textContent.trim();
+    }
+  }
+  const parts = mathParts(text);
+  if (!parts.some(part => 'math' in part)) {
+    if (!/^\s*(?:[^\n=]{1,30}=\s*)?\\(?:boxed|frac|dfrac|sqrt|sum|int|begin|lim|vec|partial|alpha|beta|gamma|theta)\b/.test(text)) return null;
+    return '$$' + inlineMath(text) + '$$';
+  }
+  const result = parts.map(part => 'math' in part ? '$$' + part.math + '$$' : part.text).join('');
+  return result === plain ? null : result;
+}
+function formattedParts(text) {
+  return mathParts(text).flatMap(part => {
+    if ('math' in part) return [part];
+    const parts = []; let last = 0;
+    const pattern = /(?<![\\*])(\*\*|\*)(?!\s|\*)([^*]*?\S)(?<!\\)\1(?!\*)/g;
+    for (const match of part.text.matchAll(pattern)) {
+      if (match.index > last) parts.push({ text: part.text.slice(last, match.index) });
+      parts.push({ bold: match[2] });
+      last = match.index + match[0].length;
+    }
+    if (last < part.text.length) parts.push({ text: part.text.slice(last) });
+    return parts;
+  });
+}
+function appendFormattedPart(parent, part) {
+  const doc = parent.ownerDocument;
+  if ('bold' in part) {
+    const strong = doc.createElement('strong'); strong.textContent = part.bold.replace(/=>/g, '⇒'); parent.appendChild(strong);
+  } else if ('text' in part) parent.appendChild(doc.createTextNode(part.text.replace(/=>/g, '⇒')));
+  else {
+    // Use full-size fractions while keeping the formula in the surrounding line.
+    try { parent.appendChild(renderMath(`\\displaystyle ${part.math}`, false)); }
+    catch (_) { parent.appendChild(doc.createTextNode(part.original)); }
+  }
+}
+let prism;
+function formattedLines(text) {
+  const result = [];
+  let start = 0;
+  const blocks = /^[ \t]*```([\w+-]*)[ \t]*\r?\n([\s\S]*?)^[ \t]*```[ \t]*\r?$/gm;
+  for (const match of text.matchAll(blocks)) {
+    if (match.index > start) result.push(...proseLines(text.slice(start, match.index).replace(/\r?\n$/, '')));
+    const language = match[1].toLowerCase();
+    const code = match[2].replace(/\r?\n$/, '');
+    if (!language || language === 'py' || language === 'python') {
+      const python = [];
+      appendPythonLines(python, code);
+      result.push(...python);
+    } else {
+      result.push({ code, language, parts: [] });
+    }
+    start = match.index + match[0].length;
+    if (text[start] === '\n') start++;
+    if (!language || language === 'py' || language === 'python') {
+      // Older entries store the explanation directly below the fence without a hash.
+      const following = /^([^\r\n]+)(?:\r?\n|$)/.exec(text.slice(start));
+      if (following && !/^\s*(?:```|!\[\[|--|==>)/.test(following[1]) && !/[\t$]/.test(following[1])) {
+        const previous = result.at(-1);
+        if (!code.trim() || !previous || previous.solution) continue;
+        addSolution(result, following[1]);
+        start += following[0].length;
+      }
+    }
+  }
+  if (start < text.length || !result.length) result.push(...proseLines(text.slice(start)));
+  return result;
+}
+function appendPythonLines(result, code) {
+  // Skip quoted strings, including multiline literals, before looking for comments.
+  const tokens = /"{3}[\s\S]*?"{3}|'{3}[\s\S]*?'{3}|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|#[^\r\n]*/g;
+  let start = 0;
+  for (const match of code.matchAll(tokens)) {
+    if (!match[0].startsWith('#')) continue;
+    const before = code.slice(start, match.index).replace(/[ \t]+$/, '');
+    if (before.trim()) result.push({ code: before.replace(/\r?\n$/, ''), language: 'python', parts: [] });
+    addSolution(result, match[0]);
+    start = match.index + match[0].length;
+    if (code[start] === '\r') start++;
+    if (code[start] === '\n') start++;
+  }
+  if (start < code.length) result.push({ code: code.slice(start), language: 'python', parts: [] });
+}
+function addSolution(lines, text) {
+  const solution = text.replace(/^\s*#+\s*/, '').trim();
+  if (!solution) return;
+  const previous = lines.at(-1);
+  if (previous?.code && !previous.solution) previous.solution = solution;
+  else lines.push({ code: solution, language: 'python', parts: [] });
+}
+function appendCode(parent, line) {
+  const code = parent.createEl('code');
+  const grammar = prism?.languages[line.language];
+  if (!grammar || !Object.hasOwn(prism.languages, line.language) || typeof grammar !== 'object') {
+    code.textContent = line.code;
+    return;
+  }
+  const append = (el, token) => {
+    if (typeof token === 'string') el.appendText(token);
+    else if (Array.isArray(token)) token.forEach(child => append(el, child));
+    else append(el.createSpan({ cls: 'fln-' + token.type }), token.content);
+  };
+  append(code, prism.tokenize(line.code, grammar));
+}
+function proseLines(text) {
+  const lines = [{ parts: [] }];
+  // A formula stays one token, even when its LaTeX source spans several lines.
+  for (const part of mathParts(text)) {
+    if ('math' in part) { lines[lines.length - 1].parts.push(part); continue; }
+    part.text.split(/\r?\n/).forEach((text, index) => {
+      if (index) lines.push({ parts: [] });
+      lines[lines.length - 1].parts.push({ text });
+    });
+  }
+  const result = [];
+  const isTableRow = line => line.parts.some(part => part.text?.includes('\t'));
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (isTableRow(line) && lines[index + 1] && isTableRow(lines[index + 1])) {
+      const rows = [];
+      do {
+        const cells = [[]];
+        const parts = lines[index].parts;
+        for (const [i, part] of parts.entries()) {
+          if ('math' in part) { cells[cells.length - 1].push(part); continue; }
+          const value = i === parts.length - 1 ? part.text.replace(/\\ *$/, '') : part.text;
+          value.split('\t').forEach((segment, column) => {
+            if (column) cells.push([]);
+            cells[cells.length - 1].push(...formattedParts(segment));
+          });
+        }
+        rows.push(cells);
+        index++;
+      } while (lines[index] && isTableRow(lines[index]));
+      index--;
+      result.push({ rows, parts: rows.flat(2) });
+      continue;
+    }
+    result.push(line);
+    const first = line.parts[0];
+    const marker = first && 'text' in first && /^[\t ]*(--(?!-)|==>)[\t ]*/.exec(first.text);
+    if (marker) {
+      line.marker = marker[1] === '--' ? '•' : '⇒';
+      first.text = first.text.slice(marker[0].length);
+    }
+    line.parts = line.parts.flatMap(part => 'math' in part ? [part] : formattedParts(part.text));
+  }
+  return result;
+}
+function appendFormattedLines(parent, lines, renderImage) {
+  const doc = parent.ownerDocument;
+  for (const line of lines) {
+    if ('code' in line) {
+      if (line.solution) {
+        const pair = parent.createDiv('fln-code-pair');
+        appendCode(pair, line);
+        pair.createSpan({ text: ' ⇒ ' });
+        appendCode(pair, { code: line.solution, language: line.language });
+      } else {
+        appendCode(parent.createEl('pre', { cls: 'fln-code' }), line);
+      }
+      continue;
+    }
+    if (line.rows) {
+      const table = doc.createElement('table');
+      table.className = 'fln-description-table';
+      const head = table.createTHead();
+      const body = table.createTBody();
+      line.rows.forEach((cells, index) => {
+        const row = (index ? body : head).insertRow();
+        for (const parts of cells) {
+          const cell = doc.createElement(index ? 'td' : 'th');
+          for (const part of parts) appendFormattedPart(cell, part);
+          row.appendChild(cell);
+        }
+      });
+      parent.appendChild(table);
+      continue;
+    }
+    if (renderImage && line.parts.length === 1 && 'text' in line.parts[0] && renderImage(parent, line.parts[0].text)) continue;
+    const row = doc.createElement('div'); row.className = 'fln-formatted-line';
+    if (line.marker) {
+      row.classList.add('fln-indented-line');
+      const marker = doc.createElement('span'); marker.className = 'fln-line-marker';
+      marker.textContent = line.marker; row.appendChild(marker);
+    }
+    const content = doc.createElement('span'); content.className = 'fln-line-content';
+    for (const part of line.parts) appendFormattedPart(content, part);
+    row.appendChild(content); parent.appendChild(row);
+  }
+}
+function wrapBoldSelection(editor) {
+  const doc = editor.ownerDocument;
+  if (!editor.isContentEditable) {
+    const start = editor.selectionStart, end = editor.selectionEnd;
+    if (start == null || end == null) return;
+    const replacement = `*${editor.value.slice(start, end)}*`;
+    // insertText participates in the native undo history in Obsidian's Chromium.
+    if (!doc.execCommand('insertText', false, replacement)) {
+      editor.setRangeText(replacement, start, end, 'end');
+      editor.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true }));
+    }
+    editor.setSelectionRange(start + 1, end + 1);
+    return;
+  }
+  const selection = doc.getSelection();
+  if (!selection?.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  if (!editor.contains(range.startContainer) || !editor.contains(range.endContainer)) return;
+  const replacement = `*${selection.toString()}*`;
+  if (!doc.execCommand('insertText', false, replacement)) {
+    range.deleteContents();
+    const text = doc.createTextNode(replacement); range.insertNode(text);
+    range.setStart(text, text.length); range.collapse(true);
+    selection.removeAllRanges(); selection.addRange(range);
+    editor.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true }));
+  }
+}
 
+class ImageFullscreen extends Modal {
+  constructor(app, src) { super(app); this.src = src; }
+  onOpen() {
+    this.modalEl.addClass('fln-image-fullscreen');
+    this.contentEl.createEl('img', { attr: { src: this.src, alt: 'Bild in Vollbildansicht' } });
+    this.contentEl.addEventListener('click', event => {
+      if (event.target === this.contentEl) this.close();
+    });
+  }
+  onClose() { this.contentEl.empty(); }
+}
 class NewError extends Modal {
   constructor(app, plugin) { super(app); this.plugin = plugin; }
   onOpen() {
@@ -49,13 +319,14 @@ class NewError extends Modal {
     c.addClass('fln-form');
     c.createEl('h2', { text: 'Neuer Fehler' });
     const fields = {};
+    const defaults = this.plugin.lastEntryDefaults();
     const field = (label, type, options) => {
       const row = c.createDiv('fln-field');
       const caption = row.createEl('label', { text: label });
       const el = row.createEl(type === 'textarea' ? 'textarea' : type === 'select' ? 'select' : 'input');
       el.id = `fln-${Object.keys(fields).length}`; caption.htmlFor = el.id;
       if (type === 'subject') {
-        el.type = 'text'; el.value = options.includes('Mathematik') ? 'Mathematik' : (options[0] || '');
+        el.type = 'text'; el.value = options.includes(defaults.Fach) ? defaults.Fach : this.plugin.lastUsedSubject(options);
         const list = row.createEl('datalist'); list.id = `${el.id}-options`;
         el.setAttribute('list', list.id);
         el.setAttribute('placeholder', 'Fach auswählen oder neues Fach eingeben');
@@ -67,7 +338,10 @@ class NewError extends Modal {
         };
         el.addEventListener('change', refresh); refresh();
       } else if (type === 'select') {
+        const selected = defaults[label === 'status' ? 'Status' : label];
+        if (selected && !options.includes(selected)) options = [...options, selected];
         for (const value of options) el.createEl('option', { value, text: value });
+        if (selected) el.value = selected;
         const preview = row.createSpan();
         const refresh = () => { preview.textContent = el.value; paint(preview, el.value, label !== 'Fach'); };
         el.addEventListener('change', refresh); refresh();
@@ -76,17 +350,46 @@ class NewError extends Modal {
       fields[label] = el;
       return el;
     }
-    field('Fehler (Beschreibung)', 'textarea');
-    field('Fach', 'subject', this.plugin.subjects());
+    const descriptionEditor = field('Fehler (Beschreibung)', 'textarea');
+    const codeButton = c.createEl('button', { text: 'Python-Code', type: 'button' });
+    codeButton.onclick = () => {
+      const { selectionStart: start, selectionEnd: end, value } = descriptionEditor;
+      const prefix = (start && value[start - 1] !== '\n' ? '\n' : '') + '```python\n';
+      const suffix = '\n```' + (end < value.length && value[end] !== '\n' ? '\n' : '');
+      descriptionEditor.focus();
+      descriptionEditor.setRangeText(prefix + value.slice(start, end) + suffix, start, end);
+      descriptionEditor.setSelectionRange(start + prefix.length, end + prefix.length);
+      descriptionEditor.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const imagePreview = c.createDiv('fln-form-images');
+    const refreshImages = () => {
+      imagePreview.empty();
+      for (const line of descriptionEditor.value.split('\n')) this.plugin.renderImage(imagePreview, line, async (oldLine, newLine, direction) => {
+        descriptionEditor.value = moveImageLine(descriptionEditor.value, oldLine, newLine, direction);
+        refreshImages();
+      });
+    };
+    descriptionEditor.addEventListener('input', refreshImages);
+    c.createEl('p', { text: 'Bilder mit ⌘V einfügen. Unter dem Text kannst du ihre Größe und Position ändern.', cls: 'fln-caption' });
+    field('Fach', 'subject', this.plugin.usedSubjects());
     field('Klausur', 'select', this.plugin.availableOptions('klausur', ['NEIN', 'JA']));
-    field('Wo fehler', 'text');
+    field('Wo fehler', 'text').value = defaults['Wo Fehler'] || '';
     field('status', 'select', this.plugin.availableOptions('status', ['mid', 'gravierend', 'leicht']));
     field('Datum', 'date').value = today();
     const save = c.createEl('button', { text: 'Fehler speichern', cls: 'mod-cta' });
+    save.title = 'Fehler speichern (⌘+Enter)';
+    c.onkeydown = event => {
+      if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat && !save.disabled) save.click();
+    };
     save.addEventListener('click', async () => {
+      if (descriptionEditor.dataset.imagePending) return new Notice('Das Bild wird noch eingefügt.');
       const description = fields['Fehler (Beschreibung)'].value.trim();
       if (!description) return new Notice('Bitte eine Fehlerbeschreibung eingeben.');
       const subject = fields.Fach.value.trim();
+      if (this.plugin.hiddenSubjects.has(subject)) return new Notice('Dieses Fach ist ausgeblendet. Du kannst es unter „Fächer“ wieder einblenden.');
       if (!subject) return new Notice('Bitte ein Fach auswählen oder neu eingeben.');
       const date = fields.Datum.value;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return new Notice('Bitte ein gültiges Datum auswählen.');
@@ -101,6 +404,9 @@ class NewError extends Modal {
         while (this.app.vault.getAbstractFileByPath(path)) path = `${stem} ${n++}.md`;
         const created = await this.app.vault.create(normalizePath(path), `---\n${JSON.stringify(data, null, 2)}\n---\n## Erklärung / richtiger Lösungsweg\n\n`);
         this.plugin.recordUndo({ type: 'create', path: created.path });
+        this.plugin.settings.lastUsedSubject = subject;
+        this.plugin.settings.lastEntryDefaults = { Fach: subject, Klausur: fields.Klausur.value, 'Wo Fehler': fields['Wo fehler'].value.trim(), Status: fields.status.value };
+        this.plugin.settings.lastEntryPath = created.path;
         await this.plugin.setSubjectRemoved(subject, false);
         this.plugin.subjectColor(subject);
         this.close();
@@ -151,6 +457,25 @@ class SubjectManager extends Modal {
         const row = c.createDiv('fln-subject-row');
         const label = row.createSpan({ text: name });
         paint(label, name, false, this.plugin.subjectColor(name));
+        const color = row.createEl('input', { type: 'color', cls: 'fln-subject-color', attr: { 'aria-label': `Farbe für ${name}`, title: 'Fachfarbe ändern' } });
+        const context = document.createElement('canvas').getContext('2d');
+        context.fillStyle = this.plugin.subjectColor(name)[2];
+        color.value = context.fillStyle;
+        color.addEventListener('change', async () => {
+          color.disabled = true;
+          try {
+            await this.plugin.setSubjectColor(name, color.value);
+            paint(label, name, false, this.plugin.subjectColor(name));
+          } catch (_) { new Notice('Die Farbe konnte nicht gespeichert werden.'); }
+          finally { color.disabled = false; }
+        });
+        const hidden = this.plugin.hiddenSubjects.has(name);
+        const visibility = row.createEl('button', { text: hidden ? 'Einblenden' : 'Dauerhaft ausblenden' });
+        visibility.onclick = async () => {
+          visibility.disabled = true;
+          try { await this.plugin.setSubjectHidden(name, !hidden); this.onOpen(); }
+          catch (error) { visibility.disabled = false; new Notice(error.message); }
+        };
         const button = row.createEl('button', { text: removed ? 'Wiederherstellen' : 'Entfernen' });
         button.addEventListener('click', async () => {
           button.disabled = true;
@@ -197,8 +522,15 @@ class SetupModal extends Modal {
 
 module.exports = class Fehlerfarben extends Plugin {
   async onload() {
+    if (loadPrism) prism = await loadPrism().catch(() => null);
     const data = await this.loadData();
     this.settings = data && typeof data === 'object' ? data : {};
+    const base = this.baseFile();
+    this.hiddenSubjects = new Set();
+    if (base) {
+      const data = parseYaml(await this.app.vault.cachedRead(base));
+      this.hiddenSubjects = this.hiddenFromFilters(data.filters);
+    }
     this.settings.subjectColors = this.settings.subjectColors || {};
     this.settings.removedSubjects = Array.isArray(this.settings.removedSubjects) ? this.settings.removedSubjects.filter(s => typeof s === 'string') : [];
     const removedOptions = this.settings.removedOptions && typeof this.settings.removedOptions === 'object' ? this.settings.removedOptions : {};
@@ -237,6 +569,7 @@ module.exports = class Fehlerfarben extends Plugin {
         base.classList.add('fln-base');
         const shell = base.classList.contains('bases-view') ? base.parentElement : base;
         shell.classList.add('fln-shell');
+        if (Number.isFinite(this.settings.fontSize)) shell.style.setProperty('--fln-font-size', `${this.settings.fontSize}px`);
         const toolbar = shell.querySelector('.bases-toolbar') || shell.querySelector('.bases-header');
         // Icon + label buttons; labels collapse to icons when the toolbar gets narrow (see styles.css).
         const add = (cls, icon, label, title, onClick) => {
@@ -250,12 +583,19 @@ module.exports = class Fehlerfarben extends Plugin {
           toolbar.appendChild(button);
           return button;
         };
+        const questions = add('fln-questions', 'notebook-pen', 'Fragen', 'Fragennotiz öffnen', () => this.openQuestions());
+        const sort = toolbar?.querySelector('[data-action="sort"], [aria-label^="Sort"], [title^="Sort"]');
+        if (questions && sort) {
+          let anchor = sort;
+          while (anchor.parentElement !== toolbar) anchor = anchor.parentElement;
+          toolbar.insertBefore(questions, anchor);
+        }
         if (add('fln-filter', 'list-filter', 'Schnellfilter', 'Nach Fächern und Klausur filtern', (e, b) => this.openQuickFilter(e, b))) this.refreshQuickFilterLabel();
         add('fln-pdf', 'file-down', 'PDF', 'Als PDF exportieren (mit aktueller Sortierung und Filtern)', exportPdf);
         add('fln-manage', 'tags', 'Fächer', 'Fächer verwalten', manage);
         add('fln-new mod-cta', 'plus', 'Neuer Fehler', 'Neuen Fehler eintragen', open);
         this.renderTextMath(base, schedule);
-        for (const table of this.openTables()) this.limitTableWidth(table);
+        for (const table of this.openTables()) { this.limitTableWidth(table); this.fitEntryRows(table); }
         for (const pill of base.querySelectorAll('.multi-select-pill')) {
           const value = (pill.querySelector('.multi-select-pill-content')?.textContent || pill.textContent || '').trim();
           const cell = pill.closest('[data-property]');
@@ -284,12 +624,125 @@ module.exports = class Fehlerfarben extends Plugin {
           if (key !== 'fach' || allSubjects.includes(value)) this.decorateOption(item, key, value);
           continue;
         }
-        item.classList.toggle('fln-hidden-subject', this.isSubjectInput() && this.isSubjectRemoved(value));
+        item.classList.toggle('fln-hidden-subject', this.isSubjectInput() && this.isOptionRemoved('fach', value));
         if (COLORS[value] || allSubjects.includes(value)) paint(item, value, dot, dot ? undefined : this.subjectColor(value));
       }
     };
     let timer;
     const schedule = () => { clearTimeout(timer); timer = setTimeout(process, 90); };
+    this.scheduleRefresh = schedule;
+    // Handle image controls before Bases' capture listeners can open the cell
+    // editor and remove the image preview underneath the pointer.
+    for (const type of ['pointerdown', 'mousedown', 'click', 'dblclick']) {
+      this.registerDomEvent(window, type, event => {
+        const controls = event.target?.closest?.('.fln-image-controls');
+        if (!controls) return;
+        event.stopImmediatePropagation();
+        const button = event.target.closest('button');
+        if (button) {
+          event.preventDefault();
+          if (type === 'click' && !button.disabled) button.flnImageAction?.();
+        }
+      }, true);
+    }
+    const questionViews = new Map();
+    const syncQuestionViews = () => {
+      const leaves = this.app.workspace.getLeavesOfType('markdown');
+      const current = new Set(leaves.filter(leaf => leaf.view.file?.path === `${ROOT}/Fragen.md`)
+        .map(leaf => leaf.view.containerEl));
+      for (const [el, cleanup] of questionViews) {
+        if (!current.has(el)) { cleanup(); questionViews.delete(el); }
+      }
+      for (const el of current) {
+        if (questionViews.has(el)) continue;
+        const win = el.ownerDocument.defaultView;
+        const onKey = event => {
+          if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing) return;
+          if (this.app.workspace.activeLeaf?.view.containerEl !== el || el.ownerDocument.querySelector('.modal-container')) return;
+          const step = zoomStep(event);
+          if (!step) return;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          const percent = Math.max(70, Math.min(250, (this.settings.questionsZoom || 100) + step));
+          this.settings.questionsZoom = percent;
+          for (const view of questionViews.keys()) view.style.setProperty('--fln-questions-scale', percent / 100);
+          this.fontSizeNotice?.hide();
+          this.fontSizeNotice = new Notice(`Schriftgröße: ${percent} %`, 1800);
+          this.saveData(this.settings).catch(() => new Notice('Schriftgröße konnte nicht gespeichert werden.'));
+        };
+        el.classList.add('fln-questions-view');
+        el.style.setProperty('--fln-questions-scale', (this.settings.questionsZoom || 100) / 100);
+        win.addEventListener('keydown', onKey, true);
+        questionViews.set(el, () => {
+          win.removeEventListener('keydown', onKey, true);
+          el.classList.remove('fln-questions-view');
+          el.style.removeProperty('--fln-questions-scale');
+        });
+      }
+    };
+    this.app.workspace.onLayoutReady(syncQuestionViews);
+    for (const type of ['layout-change', 'file-open', 'active-leaf-change']) {
+      this.registerEvent(this.app.workspace.on(type, syncQuestionViews));
+    }
+    this.register(() => { for (const cleanup of questionViews.values()) cleanup(); });
+    this.registerDomEvent(window, 'keydown', event => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing || !this.isListActive()) return;
+      if (document.querySelector('.modal-container')) return;
+      const step = zoomStep(event);
+      if (!step) return;
+      const shell = this.app.workspace.activeLeaf?.view?.containerEl?.querySelector('.fln-shell') || document.querySelector('.fln-shell');
+      if (!shell) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      const cell = shell.querySelector('.bases-tbody .bases-td[data-property="note.Fehlerbeschreibung"], .bases-tbody .bases-td[data-property="Fehlerbeschreibung"]');
+      const current = this.settings.fontSize || parseFloat(getComputedStyle(cell || shell).fontSize) || 14;
+      const probe = document.createElement('span');
+      probe.style.cssText = 'position:absolute;visibility:hidden;font-size:var(--font-small);';
+      shell.appendChild(probe);
+      const normalSize = parseFloat(getComputedStyle(probe).fontSize) || 14;
+      probe.remove();
+      const percent = Math.max(70, Math.min(250, Math.round(current / normalSize * 10) * 10 + step));
+      this.settings.fontSize = normalSize * percent / 100;
+      document.querySelectorAll('.fln-shell').forEach(el => el.style.setProperty('--fln-font-size', `${this.settings.fontSize}px`));
+      this.fontSizeNotice?.hide();
+      this.fontSizeNotice = new Notice(`Schriftgröße: ${percent} %`, 1800);
+      schedule();
+      clearTimeout(this.fontSaveTimer);
+      this.fontSaveTimer = setTimeout(() => this.saveData(this.settings).catch(() => new Notice('Schriftgröße konnte nicht gespeichert werden.')), 200);
+    }, true);
+    this.register(() => clearTimeout(this.fontSaveTimer));
+    this.registerDomEvent(document, 'paste', event => this.pasteEntry(event), true);
+    this.registerDomEvent(window, 'keydown', event => {
+      if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.isComposing) return;
+      const editor = event.target?.closest?.('textarea, [contenteditable="true"], [contenteditable="plaintext-only"]');
+      if (!editor || editor.closest('.fln-form')) return;
+      const cell = editor.closest('.fln-base .bases-td[data-property]');
+      const property = cell?.getAttribute('data-property')?.replace(/^note\./, '');
+      const row = editor.closest('.metadata-property[data-property-key="fehlerbeschreibung" i]');
+      if (property !== 'Fehlerbeschreibung' && !row) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const doc = editor.ownerDocument;
+      if (doc.execCommand('insertText', false, '\n')) return;
+      if (editor.tagName === 'TEXTAREA') {
+        editor.setRangeText('\n', editor.selectionStart, editor.selectionEnd, 'end');
+        editor.dispatchEvent(new Event('input', { bubbles: true }));
+      } else {
+        doc.execCommand('insertLineBreak');
+      }
+    }, true);
+    this.registerDomEvent(window, 'keydown', event => {
+      if (event.key.toLowerCase() !== 'b' || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.isComposing) return;
+      const editor = event.target?.closest?.('textarea, input, [contenteditable="true"]');
+      if (!editor) return;
+      const cell = editor.closest('.fln-base .bases-td[data-property]');
+      const property = cell?.getAttribute('data-property')?.replace(/^note\./, '');
+      const rowKey = editor.closest('.metadata-property[data-property-key]')?.getAttribute('data-property-key')?.toLowerCase();
+      const formText = editor.closest('.fln-form') && (editor.tagName === 'TEXTAREA' || (editor.type === 'text' && !editor.hasAttribute('list')));
+      if (!TEXT_PROPERTIES.has(property) && !['fehlerbeschreibung', 'wo fehler'].includes(rowKey) && !formText) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      wrapBoldSelection(editor);
+      schedule();
+    }, true);
     // Cmd/Ctrl+Z in the error list undoes the latest change, from Bases or from this plugin.
     this.registerDomEvent(window, 'keydown', event => {
       if (event.key.toLowerCase() !== 'z' || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
@@ -323,13 +776,24 @@ module.exports = class Fehlerfarben extends Plugin {
     this.registerDomEvent(document, 'focusout', schedule);
     this.registerDomEvent(document, 'input', () => { this.updateFreeTextMode(); schedule(); });
     this.registerDomEvent(document, 'pointerdown', event => {
+      if (event.target?.closest?.('.fln-image-controls')) return;
       const cell = event.target?.closest?.('.fln-base .bases-td');
       if (cell && this.mathPreviews.has(cell) && event.button === 0) {
         this.mathEditRequests.add(cell);
         this.clearMathPreview(cell);
+        // Removing an image under the pointer can prevent the subsequent click.
+        const timer = setTimeout(() => {
+          this.mathEditTimers.delete(timer);
+          if (!this.mathEditRequests.has(cell)) return;
+          this.mathEditRequests.delete(cell);
+          this.focusMathEditor(cell);
+          schedule();
+        }, 0);
+        this.mathEditTimers.add(timer);
       }
     }, true);
     this.registerDomEvent(document, 'click', event => {
+      if (event.target?.closest?.('.fln-image-controls')) return;
       const cell = event.target?.closest?.('.fln-base .bases-td');
       if (!cell || !this.mathEditRequests.has(cell)) return;
       this.mathEditRequests.delete(cell);
@@ -341,13 +805,39 @@ module.exports = class Fehlerfarben extends Plugin {
       }, 0);
       this.mathEditTimers.add(timer);
     }, true);
+    this.registerDomEvent(document, 'click', event => {
+      if (event.target?.closest?.('input, textarea, button, [contenteditable="true"], .multi-select-pill, .fln-image-controls')) return;
+      const row = event.target?.closest?.('.fln-base .bases-tbody .bases-tr');
+      if (!row) return;
+      const cell = event.target.closest('.bases-td') || [...row.querySelectorAll('.bases-td')].find(el => {
+        const rect = el.getBoundingClientRect();
+        return event.clientX >= rect.left && event.clientX < rect.right;
+      });
+      if (!cell) return;
+      const property = cell.getAttribute('data-property')?.replace(/^note\./, '');
+      if (TEXT_PROPERTIES.has(property)) {
+        this.focusMathEditor(cell);
+      } else {
+        const editor = cell.querySelector('input, [contenteditable="true"], select, .bases-metadata-value');
+        if (editor && editor !== event.target) { editor.focus(); editor.click(); }
+      }
+    });
     this.register(() => { this.mathStopped = true; document.body.classList.remove('fln-text-edit'); });
     const observer = new MutationObserver(schedule);
     observer.observe(document.body, { childList: true, subtree: true, characterData: true });
     this.register(() => { observer.disconnect(); clearTimeout(timer); });
     this.app.workspace.onLayoutReady(schedule);
     this.registerEvent(this.app.workspace.on('active-leaf-change', schedule));
-    this.registerEvent(this.app.metadataCache.on('changed', schedule));
+    this.statusValues = new Map();
+    this.statusWrites = new Set();
+    this.app.workspace.onLayoutReady(() => {
+      for (const file of this.app.vault.getMarkdownFiles()) this.ensureSingleStatus(file);
+    });
+    this.registerEvent(this.app.metadataCache.on('changed', file => {
+      this.ensureSingleStatus(file);
+      for (const state of this.limitedTables.values()) state.layoutDirty = true;
+      schedule();
+    }));
     // Register after initial vault indexing so existing notes are never backfilled.
     this.newDateTimers = new Set();
     this.register(() => {
@@ -435,7 +925,7 @@ module.exports = class Fehlerfarben extends Plugin {
     for (const cell of base.querySelectorAll('.bases-td[data-property]')) {
       const prop = cell.getAttribute('data-property')?.replace(/^note\./, '');
       if (!TEXT_PROPERTIES.has(prop) || cell.closest('.bases-thead')) continue;
-      if (cell.contains(document.activeElement) || this.mathEditRequests.has(cell)) {
+      if ((cell.contains(document.activeElement) && !document.activeElement.closest('.fln-image')) || this.mathEditRequests.has(cell)) {
         this.clearMathPreview(cell); continue;
       }
       const source = cell.querySelector('.bases-metadata-value') || cell.querySelector('.bases-rendered-value');
@@ -444,9 +934,11 @@ module.exports = class Fehlerfarben extends Plugin {
       const previous = this.mathPreviews.get(cell);
       if (previous?.text === text && previous.source === source && previous.preview.parentNode === source.parentNode) continue;
       this.clearMathPreview(cell);
-      const parts = mathParts(text);
-      if (!parts.some(p => 'math' in p)) continue;
-      if (!this.mathAvailable) {
+      const lines = formattedLines(text);
+      const parts = lines.flatMap(line => line.parts);
+      const hasMath = parts.some(p => 'math' in p);
+      if (!hasMath && !parts.some(p => 'bold' in p) && !lines.some(line => line.marker || line.rows || 'code' in line) && !text.includes('=>') && !text.includes('![[')) continue;
+      if (hasMath && !this.mathAvailable) {
         if (!this.mathReady) {
           this.mathReady = loadMathJax().then(() => {
             if (!this.mathStopped) { this.mathAvailable = true; schedule(); }
@@ -456,20 +948,132 @@ module.exports = class Fehlerfarben extends Plugin {
       }
       const doc = cell.ownerDocument;
       const preview = doc.createElement('div'); preview.className = 'fln-math-preview';
-      for (const part of parts) {
-        if ('text' in part) preview.appendChild(doc.createTextNode(part.text));
-        else {
-          try { preview.appendChild(renderMath(part.math, false)); }
-          catch (_) { preview.appendChild(doc.createTextNode(part.original)); }
-        }
-      }
+      appendFormattedLines(preview, lines, (parent, line) => this.renderImage(parent, line, async (oldLine, newLine, direction) => {
+        const file = this.openTables().flatMap(table => table.rows || []).find(row => row.el.contains(cell))?.entry?.file;
+        if (!file || !this.isErrorEntry(file)) throw new Error('Eintrag nicht gefunden');
+        const before = await this.app.vault.read(file);
+        await this.app.fileManager.processFrontMatter(file, data => {
+          data[prop] = moveImageLine(String(data[prop] || ''), oldLine, newLine, direction);
+        });
+        this.recordUndo({ type: 'file', path: file.path, content: before });
+        this.scheduleRefresh();
+      }));
       // Never replace source.textContent: native cell editing must receive the original LaTeX.
       source.classList.add('fln-math-source'); source.parentNode.appendChild(preview);
       this.mathPreviews.set(cell, { source, preview, text }); changed = true;
     }
-    if (changed) finishRenderMath().catch(() => {});
+    if (changed && this.mathAvailable) finishRenderMath().then(schedule).catch(() => {});
   }
 
+  async pasteEntry(event) {
+    const editor = event.target?.closest?.('textarea, [contenteditable="true"]');
+    if (!editor) return;
+    const prop = editor.closest('.fln-base [data-property]')?.getAttribute('data-property')?.replace(/^note\./, '');
+    if (!editor.closest('.fln-form') && !TEXT_PROPERTIES.has(prop)) return;
+    const files = [...(event.clipboardData?.items || [])].filter(item => item.kind === 'file' && /^image\/(png|jpeg|gif|webp)$/.test(item.type)).map(item => item.getAsFile()).filter(Boolean);
+    if (event.clipboardData && (TEXT_PROPERTIES.has(prop) || editor.tagName === 'TEXTAREA')) {
+      if (/^[ \t]*```/m.test(event.clipboardData.getData('text/plain'))) return;
+      if (editor.tagName === 'TEXTAREA' && (editor.value.slice(0, editor.selectionStart).match(/^[ \t]*```/gm) || []).length % 2) return;
+      const insert = pastedMath(event.clipboardData, editor.ownerDocument);
+      if (insert && editor.ownerDocument.execCommand('insertText', false, insert)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+    }
+    if (!files.length) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+    if (editor.dataset.imagePending) return;
+    editor.dataset.imagePending = 'true';
+    const start = editor.selectionStart, end = editor.selectionEnd;
+    const original = editor.value;
+    const selection = editor.ownerDocument.getSelection();
+    const range = editor.isContentEditable && selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+    try {
+      const folder = `${ROOT}/Bilder`;
+      if (!this.app.vault.getAbstractFileByPath(folder)) await this.app.vault.createFolder(folder);
+      const tokens = [];
+      for (const file of files) {
+        const ext = file.type === 'image/jpeg' ? 'jpg' : file.type.split('/')[1];
+        const path = `${folder}/${crypto.randomUUID()}.${ext}`;
+        await this.app.vault.createBinary(path, await file.arrayBuffer());
+        tokens.push(`![[${path}|320]]`);
+      }
+      const insert = '\n' + tokens.join('\n') + '\n';
+      if (!editor.isConnected) { new Notice('Bilder gespeichert. Das Eingabefeld wurde inzwischen geschlossen.'); return; }
+      editor.focus();
+      if (!editor.isContentEditable) {
+        if (editor.value !== original) editor.setSelectionRange(editor.value.length, editor.value.length);
+        else editor.setSelectionRange(start, end);
+        if (!editor.ownerDocument.execCommand('insertText', false, insert)) {
+          editor.setRangeText(insert, editor.selectionStart, editor.selectionEnd, 'end');
+          editor.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      } else {
+        if (range && editor.contains(range.commonAncestorContainer)) { selection.removeAllRanges(); selection.addRange(range); }
+        if (!editor.ownerDocument.execCommand('insertText', false, insert)) throw new Error('Bild konnte nicht in das Textfeld eingefügt werden');
+      }
+      this.scheduleRefresh();
+    } catch (error) { new Notice(`Bild konnte nicht eingefügt werden: ${error.message}`); }
+    finally { delete editor.dataset.imagePending; }
+  }
+  renderImage(parent, line, update) {
+    const match = /^\s*!\[\[([^\]|]+\.(?:png|jpe?g|gif|webp))(?:\|(\d+))?\]\]\s*$/i.exec(line);
+    if (!match) return false;
+    const file = this.app.vault.getAbstractFileByPath(match[1]);
+    if (!(file instanceof TFile)) return false;
+    const box = parent.createDiv('fln-image');
+    const img = box.createEl('img', { attr: { src: this.app.vault.getResourcePath(file), alt: 'Eingefügtes Bild', draggable: 'false' } });
+    const width = Math.max(60, Math.min(1600, Number(match[2]) || 320));
+    img.style.width = `${width}px`;
+    img.addEventListener('load', () => this.scheduleRefresh?.(), { once: true });
+    if (!update) return true;
+    const controls = box.createDiv('fln-image-controls');
+    const fullscreen = controls.createEl('button', { text: 'Vollbild', attr: { 'aria-label': 'Bild im Vollbild öffnen', title: 'Bild im Vollbild öffnen' } });
+    fullscreen.flnImageAction = () => {
+      this.imageFullscreen?.close();
+      this.imageFullscreen = new ImageFullscreen(this.app, img.src);
+      this.imageFullscreen.open();
+    };
+    for (const event of ['pointerdown', 'mousedown', 'click', 'dblclick']) controls.addEventListener(event, e => e.stopPropagation());
+    const apply = async (newLine, direction = 0) => {
+      controls.querySelectorAll('button, input').forEach(el => el.disabled = true);
+      try { await update(line, newLine, direction); }
+      catch (error) { new Notice(`Bild konnte nicht geändert werden: ${error.message}`); }
+      finally { controls.querySelectorAll('button, input').forEach(el => el.disabled = false); }
+    };
+    for (const [label, direction] of [['↑', -1], ['↓', 1]]) {
+      const button = controls.createEl('button', { text: label, attr: { 'aria-label': direction < 0 ? 'Bild eine Zeile nach oben verschieben' : 'Bild eine Zeile nach unten verschieben' } });
+      button.addEventListener('mousedown', e => e.preventDefault());
+      button.flnImageAction = () => apply(line, direction);
+    }
+    const size = controls.createEl('input', { type: 'range', attr: { min: '60', max: '1600', step: '10', 'aria-label': 'Bildbreite' } });
+    size.value = String(width);
+    size.addEventListener('input', () => { img.style.width = `${size.value}px`; this.scheduleRefresh?.(); });
+    size.addEventListener('change', () => { size.blur(); apply(`![[${match[1]}|${size.value}]]`); });
+    return true;
+  }
+
+  async ensureSingleStatus(file) {
+    if (!this.isErrorEntry(file)) return;
+    const data = this.app.metadataCache.getFileCache(file)?.frontmatter;
+    const key = Object.keys(data || {}).find(key => key.toLowerCase() === 'status');
+    const raw = data?.[key];
+    const values = (Array.isArray(raw) ? raw : [raw]).filter(value => typeof value === 'string' && value.trim());
+    const previous = this.statusValues.get(file.path) || [];
+    this.statusValues.set(file.path, values);
+    if (!Array.isArray(raw) || raw.length <= 1 || this.statusWrites.has(file.path)) return;
+    const selected = values.filter(value => !previous.includes(value)).at(-1) || values.at(-1);
+    this.statusWrites.add(file.path);
+    try {
+      await this.app.fileManager.processFrontMatter(file, current => {
+        // Do not overwrite a newer edit while this repair was waiting.
+        if (JSON.stringify(current[key]) === JSON.stringify(raw)) current[key] = selected ? [selected] : [];
+      });
+      this.statusValues.set(file.path, selected ? [selected] : []);
+    } catch (_) { new Notice('Der Status konnte nicht auf eine Auswahl begrenzt werden.'); }
+    finally { this.statusWrites.delete(file.path); }
+  }
   isErrorEntry(file) {
     return file?.extension === 'md' &&
       file.path.normalize('NFC').startsWith(`${ROOT}/Einträge/`);
@@ -503,6 +1107,10 @@ module.exports = class Fehlerfarben extends Plugin {
     this.rowTrash?.classList.remove('is-visible');
   }
   async deleteRowEntry(row) {
+    const scrollPositions = [];
+    for (let el = row.parentElement; el; el = el.parentElement) {
+      if (el.scrollHeight > el.clientHeight || el.scrollTop) scrollPositions.push({ el, top: el.scrollTop, left: el.scrollLeft });
+    }
     let file = null;
     for (const table of this.openTables()) {
       const match = (table.rows || []).find(r => r.el === row);
@@ -518,7 +1126,11 @@ module.exports = class Fehlerfarben extends Plugin {
       try {
         // Keep a copy so Cmd+Z can bring the entry back.
         const path = file.path, content = await this.app.vault.read(file);
+        const releaseScroll = this.preserveDeletionScroll(scrollPositions);
+        this.scheduleRefresh();
+        try {
         await this.app.fileManager.trashFile(file);
+        } catch (error) { releaseScroll(); throw error; }
         this.recordUndo({ type: 'delete', path, content });
         new Notice('Eintrag in den Papierkorb verschoben.');
       } catch (e) { new Notice(`Löschen fehlgeschlagen: ${e.message}`); }
@@ -526,6 +1138,68 @@ module.exports = class Fehlerfarben extends Plugin {
     // Follow Obsidian's own "confirm file deletion" setting.
     if (this.app.vault.getConfig?.('promptDelete') === false) await remove();
     else new ConfirmDelete(this.app, name, remove).open();
+  }
+  preserveDeletionScroll(positions) {
+    this.releaseDeletionScroll?.();
+    let frame, stopped = false;
+    const end = performance.now() + 1200;
+    const stop = () => {
+      stopped = true;
+      cancelAnimationFrame(frame);
+      for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) window.removeEventListener(type, stop, true);
+      if (this.releaseDeletionScroll === stop) this.releaseDeletionScroll = null;
+    };
+    const restore = () => {
+      if (stopped) return;
+      for (const { el, top, left } of positions) {
+        if (el.isConnected) { el.scrollTop = Math.min(top, Math.max(0, el.scrollHeight - el.clientHeight)); el.scrollLeft = left; }
+      }
+      if (performance.now() < end) frame = requestAnimationFrame(restore);
+      else stop();
+    };
+    this.releaseDeletionScroll = stop;
+    for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) window.addEventListener(type, stop, { capture: true, passive: true });
+    restore();
+    return stop;
+  }
+  hiddenFromFilters(filters) {
+    const names = new Set();
+    for (const rule of filters?.and || []) {
+      const match = typeof rule === 'string' && /^!list\(note\.Fach\)\.contains\((.+)\)$/.exec(rule);
+      if (match) {
+        try { const name = JSON.parse(match[1]); if (typeof name === 'string') names.add(name); } catch (_) {}
+      }
+    }
+    return names;
+  }
+  async setSubjectHidden(name, hidden) {
+    const file = this.baseFile();
+    if (!file) throw new Error('Fehlerliste.base wurde nicht gefunden.');
+    let next;
+    await this.app.vault.process(file, text => {
+      const data = parseYaml(text);
+      const filter = data.filters;
+      const rules = !filter ? [] : Array.isArray(filter.and) && Object.keys(filter).length === 1 ? filter.and : [filter];
+      const rule = `!list(note.Fach).contains(${JSON.stringify(name)})`;
+      const and = rules.filter(item => item !== rule);
+      if (hidden) and.push(rule);
+      data.filters = { and };
+      if (hidden) {
+        for (const view of data.views || []) {
+          const { own, values } = this.splitFilters(data, view.name);
+          if (!values.Fach.includes(name)) continue;
+          values.Fach = values.Fach.filter(value => value !== name);
+          for (const [key, selected] of Object.entries(values)) {
+            if (selected.length) own.push(`note.${key}.containsAny(${selected.map(value => JSON.stringify(value)).join(', ')})`);
+          }
+          if (own.length) view.filters = { and: own }; else delete view.filters;
+        }
+      }
+      next = this.hiddenFromFilters(data.filters);
+      return stringifyYaml(data);
+    });
+    this.hiddenSubjects = next;
+    await this.refreshQuickFilterLabel();
   }
   baseFile() {
     const file = this.app.vault.getAbstractFileByPath(`${ROOT}/Fehlerliste.base`);
@@ -594,35 +1268,66 @@ module.exports = class Fehlerfarben extends Plugin {
       this.refreshQuickFilterLabel(result);
     } catch (e) { new Notice(`Filter konnte nicht gesetzt werden: ${e.message}`); }
   }
+  async openQuestions() {
+    if (this.openingQuestions) return;
+    this.openingQuestions = true;
+    try {
+      const path = `${ROOT}/Fragen.md`;
+      const { workspace, vault } = this.app;
+      const file = vault.getAbstractFileByPath(path) || await vault.create(path, '');
+      const leaf = workspace.getLeavesOfType('markdown').find(leaf =>
+        leaf.view.file?.path === path && leaf.view.containerEl.ownerDocument !== document);
+      if (leaf) {
+        await workspace.revealLeaf(leaf);
+        leaf.view.containerEl.ownerDocument.defaultView.focus();
+      } else {
+        await workspace.getLeaf('window').openFile(file, { active: true, state: { mode: 'source' } });
+      }
+    } catch (error) { new Notice(`Fragennotiz konnte nicht geöffnet werden: ${error.message}`); }
+    finally { this.openingQuestions = false; }
+  }
   async openQuickFilter(event, button) {
+    if (this.closeQuickFilter) { this.closeQuickFilter(); return; }
+    const doc = button.ownerDocument;
+    const panel = doc.body.createDiv({ cls: 'fln-filter-panel' });
+    const rect = button.getBoundingClientRect();
+    panel.style.top = `${rect.bottom + 4}px`;
+    panel.style.left = `${Math.max(4, Math.min(rect.left, doc.documentElement.clientWidth - panel.offsetWidth - 4))}px`;
+    const outside = e => {
+      if (!panel.contains(e.target) && !e.target.closest?.('.fln-filter')) this.closeQuickFilter();
+    };
+    doc.addEventListener('pointerdown', outside, true);
+    this.closeQuickFilter = () => {
+      doc.removeEventListener('pointerdown', outside, true);
+      panel.remove();
+      this.closeQuickFilter = null;
+    };
     const values = await this.readQuickFilters();
-    const menu = new Menu();
+    if (!panel.isConnected) return;
     const section = (title, key, options) => {
-      menu.addItem(item => item.setTitle(title).setDisabled(true));
+      panel.createEl('strong', { text: title });
       for (const option of options) {
-        const on = values[key].includes(option);
-        menu.addItem(item => item.setTitle(option).setChecked(on)
-          .onClick(() => this.setQuickFilter(key, option, !on)));
+        const label = panel.createEl('label');
+        const input = label.createEl('input', { type: 'checkbox' });
+        input.checked = values[key].includes(option);
+        label.appendText(option);
+        input.onchange = () => this.setQuickFilter(key, option, input.checked);
       }
     };
-    // Offer every selectable subject plus those still used by entries, even if removed from the choice.
+    // Only subjects belonging to existing error entries belong in the filter.
     const used = new Set();
     for (const file of this.app.vault.getMarkdownFiles()) {
       if (!this.isErrorEntry(file)) continue;
       const raw = this.app.metadataCache.getFileCache(file)?.frontmatter?.Fach;
       for (const value of (Array.isArray(raw) ? raw : [raw])) if (typeof value === 'string' && value.trim()) used.add(value.trim());
     }
-    const subjects = [...new Set([...this.subjects(), ...used, ...values.Fach])].sort((a, b) => a.localeCompare(b, 'de'));
+    const subjects = [...used].filter(name => !this.hiddenSubjects.has(name)).sort((a, b) => a.localeCompare(b, 'de'));
     section('Fächer', 'Fach', subjects);
-    menu.addSeparator();
     section('Klausur', 'Klausur', ['JA', 'NEIN']);
-    if (values.Fach.length || values.Klausur.length) {
-      menu.addSeparator();
-      menu.addItem(item => item.setTitle('Alle Schnellfilter entfernen').setIcon('x')
-        .onClick(() => this.setQuickFilter(null, null, false)));
-    }
-    const rect = button.getBoundingClientRect();
-    menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
+    panel.createEl('button', { text: 'Alle Schnellfilter entfernen' }).onclick = () => {
+      for (const input of panel.querySelectorAll('input')) input.checked = false;
+      this.setQuickFilter(null, null, false);
+    };
   }
   async exportPdf() {
     const table = this.openTables().find(t => Array.isArray(t.data?.properties) && t.data.properties.length);
@@ -644,9 +1349,10 @@ module.exports = class Fehlerfarben extends Plugin {
       const now = new Date();
       root.createDiv({ cls: 'fln-print-meta', text: `${count} ${count === 1 ? 'Eintrag' : 'Einträge'} · Stand ${now.toLocaleDateString('de-DE')}` });
       const tableEl = root.createEl('table');
-      // Keep the on-screen column proportions.
+      // Print widths are independent of the user's screen and column drags.
       const colgroup = tableEl.createEl('colgroup');
-      const widths = properties.map(property => table.columnInfo?.[property]?.getWidth?.(table.minColWidth || 40, table.maxColWidth || 300) || 100);
+      const printWidths = { fehlerbeschreibung: 46, fach: 15, klausur: 7, 'wo fehler': 10, status: 11, datum: 11 };
+      const widths = properties.map(property => printWidths[property.replace(/^note\./, '').toLowerCase()] || 10);
       const total = widths.reduce((a, b) => a + b, 0);
       for (const width of widths) colgroup.createEl('col').style.width = `${(width / total * 100).toFixed(2)}%`;
       const headRow = tableEl.createEl('thead').createEl('tr');
@@ -667,6 +1373,7 @@ module.exports = class Fehlerfarben extends Plugin {
         }
       }
       if (math) await finishRenderMath().catch(() => {});
+      await Promise.all([...body.querySelectorAll('img')].map(img => img.decode().catch(() => {})));
       await new Promise(resolve => setTimeout(resolve, 200));
       const filepath = this.pdfPath(now);
       await new Promise(resolve => {
@@ -686,6 +1393,7 @@ module.exports = class Fehlerfarben extends Plugin {
   }
   renderPrintCell(td, entry, property) {
     const name = property.replace(/^note\./, '');
+    td.dataset.printProperty = name.toLowerCase();
     let value;
     if (property.startsWith('note.')) {
       const frontmatter = this.app.metadataCache.getFileCache(entry.file)?.frontmatter || {};
@@ -714,16 +1422,9 @@ module.exports = class Fehlerfarben extends Plugin {
       const [y, m, d] = text.split('-');
       text = `${d}.${m}.${y}`;
     }
-    const parts = mathParts(text);
-    if (!parts.some(part => 'math' in part)) { td.setText(text); return false; }
-    for (const part of parts) {
-      if ('text' in part) td.appendText(part.text);
-      else {
-        try { td.appendChild(renderMath(part.math, false)); }
-        catch (_) { td.appendText(part.original); }
-      }
-    }
-    return true;
+    const lines = formattedLines(text);
+    appendFormattedLines(td, lines, (parent, line) => this.renderImage(parent, line));
+    return lines.some(line => line.parts.some(part => 'math' in part));
   }
   pdfPath(date) {
     const path = require('path'), fs = require('fs');
@@ -784,11 +1485,50 @@ module.exports = class Fehlerfarben extends Plugin {
   limitTableWidth(table) {
     if (this.limitedTables.has(table) || typeof table.updateVirtualDisplay !== 'function') return;
     // `intended` holds the widths you set; `applied` what is shown after fitting to the screen.
-    const state = { original: table.updateVirtualDisplay, originalSave: table.saveColumnSizes, intended: new Map(), applied: new Map() };
+    const state = { original: table.updateVirtualDisplay, originalSave: table.saveColumnSizes, originalMinHeight: table.containerEl.style.minHeight, intended: new Map(), applied: new Map() };
     // Run before every Bases redraw, including each step of a column drag.
     table.updateVirtualDisplay = (...args) => {
+      // Every row is already mounted for variable heights. Scrolling must not
+      // recycle those rows through the native fixed-height virtualizer again.
+      const layoutKey = () => JSON.stringify([
+        table.containerEl.parentElement?.clientWidth,
+        table.data?.properties?.map(property => [property, table.columnInfo[property]?.customWidth]),
+        table.data?.groupedData?.map(group => [table.isGroupCollapsed(group), group.entries.map(entry => entry.file.path)]),
+        table.activeCell, table.selection
+      ]);
+      const key = layoutKey();
+      if (!state.layoutDirty && state.layoutKey === key && state.layoutData === table.data) return;
+      state.layoutDirty = false;
       try { this.clampColumns(table, state); } catch (_) {}
-      return state.original.apply(table, args);
+      const result = state.original.apply(table, args);
+      this.fitEntryRows(table);
+      state.layoutKey = layoutKey();
+      state.layoutData = table.data;
+      return result;
+    };
+    state.originalCellRect = table.getCellRect;
+    state.originalClosestCell = table.getClosestCellIndexWithinGroup;
+    table.getCellRect = index => {
+      const rect = state.originalCellRect.call(table, index);
+      const row = state.rowGeometry?.[index.groupIdx]?.[index.row];
+      if (row) {
+        const fixedHeight = table.getRowBaseHeight() * table.getRowHeightMult();
+        rect.top += row.top - index.row * fixedHeight;
+        rect.bottom += row.top - index.row * fixedHeight + row.height - fixedHeight;
+      }
+      return rect;
+    };
+    table.getClosestCellIndexWithinGroup = (event, groupIdx) => {
+      const index = state.originalClosestCell.call(table, event, groupIdx);
+      const rows = state.rowGeometry?.[groupIdx];
+      if (rows?.length) {
+        const container = table.containerEl;
+        const scale = container.getBoundingClientRect().width / container.offsetWidth || 1;
+        const y = (event.clientY - table.groups[groupIdx].tbodyEl.getBoundingClientRect().top) / scale;
+        const row = rows.findIndex(row => y < row.top + row.height);
+        index.row = row < 0 ? rows.length - 1 : row;
+      }
+      return index;
     };
     // Save your own widths, not the ones temporarily shortened for a narrow window.
     if (typeof state.originalSave === 'function') {
@@ -817,6 +1557,63 @@ module.exports = class Fehlerfarben extends Plugin {
     this.limitedTables.set(table, state);
     table.updateVirtualDisplay();
     state.saved = new Map(state.intended);
+  }
+  fitEntryRows(table) {
+    const state = this.limitedTables.get(table);
+    const groups = table.data?.groupedData;
+    const Row = table.rows?.[0]?.constructor || state?.Row;
+    if (!state || !groups || !Row || !table.containerEl.isShown()) return;
+    state.Row = Row;
+    table.containerEl.classList.add('fln-auto-rows');
+    const properties = table.data.properties;
+    const widths = properties.map(prop => table.columnInfo[prop].getWidth(table.minColWidth, table.maxColWidth));
+    const width = widths.reduce((sum, value) => sum + value, 0);
+    // Bases assumes equal heights. Keep every entry mounted so its native editor
+    // and hit testing remain available after the rows are measured individually.
+    const pool = [...table.rows, ...table.unusedRows];
+    const byFile = new Map(pool.map(row => [row.entry?.file, row]));
+    const rows = []; state.rowGeometry = [];
+    const set = (el, key, value) => { if (el.style[key] !== value) el.style[key] = value; };
+    const gap = parseFloat(getComputedStyle(table.containerEl).getPropertyValue('--bases-table-group-gap')) || 10;
+    let groupTop = 0;
+    groups.forEach((group, groupIdx) => {
+      const view = table.groups[groupIdx];
+      const geometry = state.rowGeometry[groupIdx] = [];
+      let top = 0;
+      if (!table.isGroupCollapsed(group)) {
+        for (const entry of group.entries) {
+          let row = byFile.get(entry.file);
+          if (!row) { row = new Row(table); row.render(entry, properties); }
+          row.virtualize(widths, 0, width);
+          if (row.el.parentNode !== view.tbodyEl) view.tbodyEl.appendChild(row.el);
+          set(row.el, 'width', `${width}px`);
+          const height = Math.max(table.getRowBaseHeight(), ...row.cells.map(cell => Math.ceil(cell.el.scrollHeight))) + 1;
+          set(row.el, 'height', `${height}px`);
+          set(row.el, 'top', `${top}px`);
+          geometry.push({ top, height }); top += height; rows.push(row);
+        }
+      }
+      set(view.tbodyEl, 'height', `${top}px`);
+      set(view.tableEl, 'top', `${groupTop}px`);
+      groupTop += view.selfHeight + top + (groupIdx < groups.length - 1 ? gap : 0);
+    });
+    table.rows = rows;
+    table.unusedRows = pool.filter(row => !rows.includes(row));
+    for (const row of table.unusedRows) row.el.remove();
+    table.unusedRows = table.unusedRows.slice(0, 10);
+    set(table.containerEl, 'height', `${groupTop}px`);
+    // Native redraws briefly restore fixed row heights. Keep the measured extent
+    // so the browser does not clamp the scroll position during that redraw.
+    set(table.containerEl, 'minHeight', `${groupTop}px`);
+    for (const [selection, el, range] of [[table.activeCell, table.activeCellEl, false], [table.selection, table.selectionEl, true]]) {
+      if (!selection) continue;
+      const geometry = state.rowGeometry[selection.groupIdx];
+      const first = geometry?.[range ? selection.top : selection.row];
+      const last = geometry?.[range ? selection.bottom : selection.row];
+      if (!first || !last) continue;
+      set(el, 'insetBlockStart', `${first.top}px`);
+      set(el, 'height', `${last.top + last.height - first.top - (range ? 0 : 1)}px`);
+    }
   }
   setCustomWidths(table, widths) {
     const previous = new Map();
@@ -886,7 +1683,7 @@ module.exports = class Fehlerfarben extends Plugin {
   }
   isSubjectRemoved(name) { return this.settings.removedSubjects.includes(name); }
   isOptionRemoved(key, value) {
-    return key === 'fach' ? this.isSubjectRemoved(value) : (this.settings.removedOptions[key] || []).includes(value);
+    return key === 'fach' ? this.hiddenSubjects.has(value) || this.isSubjectRemoved(value) : (this.settings.removedOptions[key] || []).includes(value);
   }
   async setOptionRemoved(key, value, removed) {
     if (key === 'fach') return this.setSubjectRemoved(value, removed);
@@ -910,6 +1707,46 @@ module.exports = class Fehlerfarben extends Plugin {
     try { await this.saveData(this.settings); }
     catch (error) { this.settings.removedSubjects = previous; throw error; }
   }
+  lastEntryDefaults() {
+    const latest = this.app.vault.getMarkdownFiles().filter(file => this.isErrorEntry(file))
+      .sort((a, b) => b.stat.ctime - a.stat.ctime)[0];
+    if (!latest) return this.settings.lastEntryDefaults || {};
+    const data = this.app.metadataCache.getFileCache(latest)?.frontmatter;
+    if (!data) return this.settings.lastEntryDefaults || {};
+    const values = {};
+    for (const name of ['Fach', 'Klausur', 'Wo Fehler', 'Status']) {
+      const key = Object.keys(data).find(key => key.toLowerCase() === name.toLowerCase());
+      const raw = data[key];
+      const value = Array.isArray(raw) ? raw[0] : raw;
+      values[name] = typeof value === 'string' ? value : '';
+    }
+    return values;
+  }
+  lastUsedSubject(options) {
+    const saved = this.settings.lastUsedSubject;
+    if (options.includes(saved)) return saved;
+    const files = this.app.vault.getMarkdownFiles().filter(file => this.isErrorEntry(file))
+      .sort((a, b) => b.stat.ctime - a.stat.ctime);
+    for (const file of files) {
+      const raw = this.app.metadataCache.getFileCache(file)?.frontmatter?.Fach;
+      const subject = (Array.isArray(raw) ? raw : [raw])
+        .find(value => typeof value === 'string' && options.includes(value.trim()));
+      if (subject) return subject.trim();
+    }
+    return options[0] || '';
+  }
+  usedSubjects() {
+    const used = new Set();
+    // Only actual error entries count; templates, option lists and colors do not.
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      if (!file.path.normalize('NFC').startsWith(`${ROOT}/Einträge/`)) continue;
+      const raw = this.app.metadataCache.getFileCache(file)?.frontmatter?.Fach;
+      for (const value of (Array.isArray(raw) ? raw : [raw])) {
+        if (typeof value === 'string' && value.trim()) used.add(value.trim());
+      }
+    }
+    return [...used].filter(name => !this.hiddenSubjects.has(name) && !this.isSubjectRemoved(name)).sort((a, b) => a.localeCompare(b, 'de'));
+  }
   subjects(includeRemoved = false) {
     const all = new Set([...SUBJECTS, ...Object.keys(this.settings.subjectColors)]);
     for (const file of this.app.vault.getMarkdownFiles()) {
@@ -921,9 +1758,27 @@ module.exports = class Fehlerfarben extends Plugin {
     }
     return [...all].filter(name => includeRemoved || !this.isSubjectRemoved(name)).sort((a,b) => a.localeCompare(b, 'de'));
   }
+  async setSubjectColor(name, hex) {
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) return;
+    const rgb = [1, 3, 5].map(index => parseInt(hex.slice(index, index + 2), 16));
+    const mix = (target, amount) => `rgb(${rgb.map(value => Math.round(value * (1 - amount) + target * amount)).join(', ')})`;
+    const previous = this.settings.subjectColors[name];
+    Object.defineProperty(this.settings.subjectColors, name, { value: [mix(255, .84), mix(0, .55), hex], enumerable: true, writable: true, configurable: true });
+    clearTimeout(this.colorSaveTimer);
+    try { await this.saveData(this.settings); }
+    catch (error) {
+      if (previous) this.settings.subjectColors[name] = previous;
+      else delete this.settings.subjectColors[name];
+      throw error;
+    }
+    document.querySelectorAll('.fln-option-pill').forEach(pill => {
+      if (pill.closest('[data-property-key="fach"]') && pill.textContent === name) paint(pill, name, false, this.subjectColor(name));
+    });
+    this.scheduleRefresh();
+  }
   subjectColor(value) {
-    if (Object.hasOwn(COLORS, value)) return COLORS[value];
     if (Object.hasOwn(this.settings.subjectColors, value)) return this.settings.subjectColors[value];
+    if (Object.hasOwn(COLORS, value)) return COLORS[value];
     // Choose the most distinct available hue; persist it so it does not change later.
     const used = [272, 6, 42, 210, 145];
     for (const colors of Object.values(this.settings.subjectColors)) {
@@ -970,8 +1825,16 @@ module.exports = class Fehlerfarben extends Plugin {
     item.append(trash);
   }
   onunload() {
+    this.closeQuickFilter?.();
+    this.releaseDeletionScroll?.();
+    this.imageFullscreen?.close();
     for (const [table, state] of this.limitedTables || []) {
       table.updateVirtualDisplay = state.original;
+      table.getCellRect = state.originalCellRect;
+      table.getClosestCellIndexWithinGroup = state.originalClosestCell;
+      table.containerEl.classList.remove('fln-auto-rows');
+      table.containerEl.style.minHeight = state.originalMinHeight;
+      for (const row of [...table.rows, ...table.unusedRows]) row.el.style.removeProperty('height');
       if (state.originalSave) table.saveColumnSizes = state.originalSave;
       if (state.originalTransaction) table.createTransaction = state.originalTransaction;
       this.setCustomWidths(table, state.intended);
@@ -982,7 +1845,7 @@ module.exports = class Fehlerfarben extends Plugin {
     for (const [cell] of this.mathPreviews || []) this.clearMathPreview(cell);
     document.body.classList.remove('fln-text-edit');
     document.querySelectorAll('.fln-new, .fln-manage, .fln-pdf, .fln-filter, .fln-print').forEach(x => x.remove());
-    document.querySelectorAll('.fln-shell').forEach(x => x.classList.remove('fln-shell'));
+    document.querySelectorAll('.fln-shell').forEach(x => { x.style.removeProperty('--fln-font-size'); x.classList.remove('fln-shell'); });
     document.querySelectorAll('.fln-hidden-subject').forEach(x => x.classList.remove('fln-hidden-subject'));
     document.querySelectorAll('.fln-base').forEach(x => x.classList.remove('fln-base'));
     document.querySelectorAll('.fln-pill').forEach(x => {

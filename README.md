@@ -15,11 +15,35 @@ Eine übersichtliche Fehlerdatenbank fürs Studium – mit farbigen Fächern, Fo
 
 Obsidian muss bereits installiert sein. Für den Starter-Vault sind weder ein Terminal noch Git, Node.js oder Python nötig. Der Download enthält **keine persönlichen Fehlereinträge**.
 
-## Du hast schon einen Vault?
+## Manuell in einem bestehenden Vault einrichten
 
-Lade **Fehlerliste-Plugin.zip** herunter. Kopiere den darin enthaltenen Ordner **fehlerliste-notion-farben** direkt nach `<dein Vault>/.obsidian/plugins/`. Danach Obsidian neu starten, das Plugin aktivieren und den Einrichtungsdialog bestätigen. Alternativ: **Cmd/Ctrl+P → Fehlerliste: Fehlerliste einrichten**.
+1. Lade über **Code → Download ZIP** den [aktuellen Quellcode](https://github.com/Ninyago53/obsidian-fehlerliste/archive/refs/heads/main.zip) herunter und entpacke ihn.
+2. Öffne deinen Vault im Finder oder Explorer. Blende versteckte Ordner mit **⌘ + Umschalt + .** auf dem Mac oder **Ansicht → Anzeigen → Ausgeblendete Elemente** unter Windows ein.
+3. Öffne `.obsidian/plugins` und erstelle darin den Ordner `fehlerliste-notion-farben`. Lege bei Bedarf auch `plugins` an.
+4. Kopiere die drei Dateien aus dem Hauptverzeichnis des entpackten Downloads direkt in diesen Ordner. So sieht die fertige Installation aus.
 
-Der Assistent ergänzt fehlende Ordner, Tabelle und Vorlage. Bestehende Dateien bleiben erhalten. Die genaue Ordnerstruktur und eine bebilderte Strukturübersicht stehen in der [Anleitung](docs/INSTALLATION.md).
+```text
+Dein Vault/
+└── .obsidian/plugins/fehlerliste-notion-farben/
+    ├── main.js
+    ├── manifest.json
+    └── styles.css
+```
+
+5. Starte Obsidian neu. Aktiviere unter **Einstellungen → Obsidian-Erweiterungen** die Kernfunktion **Bases**. Erlaube unter **Externe Erweiterungen** die Community-Plugins und schalte **Fehlerliste** ein.
+6. Klicke auf **Fehlerliste einrichten**. Falls der Dialog fehlt, öffne mit **⌘ + P** oder **Strg + P** die Befehlspalette und wähle **Fehlerliste: Fehlerliste einrichten**.
+7. Öffne `Fehlerliste-Notion/Fehlerliste.base`. Klicke auf **Neuer Fehler**, gib eine Beschreibung und einen eigenen Fachnamen ein und speichere mit **⌘ + Enter** oder **Strg + Enter**. Der Eintrag erscheint in der Tabelle und als Datei unter `Fehlerliste-Notion/Einträge/`.
+
+**Ohne Assistent** kannst du den Ordner `starter/Fehlerliste-Notion` aus dem Download in das Hauptverzeichnis eines neuen Vaults kopieren und darin den Unterordner `Einträge` anlegen. Öffne anschließend die Datei `Fehlerliste.base`.
+
+**Für Updates** deaktiviere das Plugin kurz, ersetze nur die drei oben genannten Dateien und aktiviere es erneut. So bleiben deine Einstellungen in `data.json` und deine Einträge erhalten.
+
+## Schreiben und Bearbeiten
+
+- **Python-Code** fügt einen Codeblock ein. Darin zeigt etwa `y0 = 0 # y0 = [0]` den Fehler und die Lösung nebeneinander mit einem fetten Pfeil.
+- **⌘ + Enter** oder **Strg + Enter** fügt beim Bearbeiten einer bestehenden Beschreibung eine neue Zeile ein. **⌘ + B** oder **Strg + B** markiert die Auswahl fett.
+- Bilder kannst du direkt einfügen. Für eine Tabelle kopierst du mindestens zwei Zeilen mit Tabulatoren zwischen den Spalten.
+- **Fragen** öffnet eine eigene Notiz. **Fächer** bietet Farbauswahl und dauerhaftes Ausblenden.
 
 ## Funktionen
 
