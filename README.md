@@ -50,7 +50,7 @@ Dein Vault/
 | Bereich | Was du bekommst |
 | --- | --- |
 | Eine Tabelle | Fehlerbeschreibung, Fach, Klausur, Fundstelle, Schwere und Datum |
-| Fächer | Hinzufügen, Farben automatisch vergeben, aus der Auswahl entfernen und wiederherstellen |
+| Fächer | Hinzufügen, Farben automatisch vergeben, aus der Auswahl entfernen, wiederherstellen oder endgültig löschen |
 | Auswahlfelder | Farbige Optionen für Fach, Klausur und Schwere; Freitext ohne Vorschlagsbox |
 | Datum | Lokales Tagesdatum bei neuen Einträgen im Fehlerordner; vorhandene Datumswerte bleiben erhalten |
 | LaTeX | `Es gilt $$\frac{1}{k^3}$$ für große k.` wird als Satz mit Formel angezeigt |
@@ -68,7 +68,7 @@ Dein Vault/
 - Die Erweiterung ist **noch nicht im offiziellen Community-Verzeichnis**. Die Installation erfolgt über diese GitHub-Downloads.
 - Der Fehlerordner heißt intern **Fehlerliste-Notion**. Für die automatische Zuordnung diesen Namen beibehalten.
 - LaTeX nutzt Obsidian/MathJax für mathematische Ausdrücke, keinen vollständigen TeX-Dokumentcompiler. Außerhalb der Bearbeitung erscheint die Formel; beim Anklicken der Quelltext.
-- Entfernte Fächer werden aus der Auswahl genommen. Die Zuordnung bereits gespeicherter Fehler bleibt erhalten.
+- Entfernte Fächer werden aus der Auswahl genommen und lassen sich unter „Entfernt“ endgültig löschen. Die Zuordnung bereits gespeicherter Fehler bleibt erhalten.
 - Der PDF-Export nutzt die Desktop-Druckschnittstelle und speichert in Downloads. Vor großen Änderungen eine Vault-Sicherung anlegen; Rückgängig ersetzt kein Backup.
 
 ## Lokal und nachvollziehbar

@@ -71,7 +71,7 @@ Die Vorlage ist optional: Unter **Einstellungen → Vorlagen** kannst du **Fehle
 
 - Den Tab **Fehlerliste** anheften, wenn du ihn immer griffbereit haben möchtest.
 - Mit **Neuer Fehler** eine Beschreibung eingeben. Fächer kannst du auswählen oder neu eintippen.
-- **Fächer** verwaltet verfügbare und entfernte Auswahlwerte. Entfernen löscht keine Fehlernotizen.
+- **Fächer** verwaltet verfügbare und entfernte Auswahlwerte. Entfernen und endgültiges Löschen eines Fachs löschen keine Fehlernotizen.
 - Über **Schnellfilter** eine Teilmenge zeigen. **PDF** exportiert die aktuelle Ansicht.
 - In Textfeldern werden `$$ ... $$` inline gesetzt. Zum Weiterschreiben die Zelle anklicken und anschließend mit Enter bestätigen oder eine andere Zelle wählen.
 - Die Tabelle braucht einen sichtbaren Datumswert: Neue Dateien im Ordner **Fehlerliste-Notion/Einträge** bekommen bei laufender Erweiterung das lokale Tagesdatum. Bereits vorhandene Datumswerte werden beibehalten.

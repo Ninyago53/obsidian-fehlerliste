@@ -1,5 +1,14 @@
 # Änderungen
 
+## 1.6.1
+
+- Entfernte Fächer lassen sich endgültig löschen; Einträge bleiben erhalten.
+- Entfernte und ausgeblendete Werte sind auch per Tastatur nicht mehr wählbar.
+- Nur getippte, nicht gespeicherte Fachnamen werden nicht mehr als Fach angelegt.
+- Ausgeblendete Fächer werden nach dem Start von Obsidian richtig erkannt.
+- Neu hinzugefügte Fächer werden sofort vorgeschlagen.
+- Nach dem Speichern wird der bereits offene Listen-Tab verwendet.
+
 ## 1.5.0
 
 Erste öffentliche Version. Übernimmt die lokal entwickelte Fehlerliste mit Fachfarben, Inline-LaTeX, automatisch ergänztem Datum, Schnellfiltern, PDF-Export, Fächerverwaltung und Glasdarstellung.

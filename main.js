@@ -334,7 +334,8 @@ class NewError extends Modal {
         const preview = row.createSpan();
         const refresh = () => {
           const value = el.value.trim(); preview.textContent = value;
-          if (value) paint(preview, value, false, this.plugin.subjectColor(value));
+          // Only a saved entry may register a subject, not every text typed here.
+          if (value) paint(preview, value, false, this.plugin.subjectColor(value, false));
         };
         el.addEventListener('change', refresh); refresh();
       } else if (type === 'select') {
@@ -411,8 +412,7 @@ class NewError extends Modal {
         this.plugin.subjectColor(subject);
         this.close();
         new Notice('Fehler gespeichert.');
-        const base = this.app.vault.getAbstractFileByPath(`${ROOT}/Fehlerliste.base`);
-        if (base) await this.app.workspace.getLeaf(false).openFile(base);
+        await this.plugin.showList();
       } catch (e) { new Notice(`Speichern fehlgeschlagen: ${e.message}`); save.disabled = false; }
     });
   }
@@ -432,13 +432,27 @@ class ConfirmDelete extends Modal {
   }
   onClose() { this.contentEl.empty(); }
 }
+class ConfirmSubjectDelete extends Modal {
+  constructor(app, name, count, onConfirm) { super(app); this.name = name; this.count = count; this.onConfirm = onConfirm; }
+  onOpen() {
+    const c = this.contentEl;
+    this.modalEl.addClass('fln-glass-modal');
+    c.createEl('h2', { text: 'Fach endgültig löschen?' });
+    c.createEl('p', { text: `„${this.name}“ wird noch in ${this.count} ${this.count === 1 ? 'Eintrag' : 'Einträgen'} verwendet. Die Einträge bleiben erhalten, das Fach verschwindet aber aus allen Listen. Zurückholen kannst du es nur, indem du es neu hinzufügst.`, cls: 'fln-caption' });
+    const buttons = c.createDiv('modal-button-container');
+    buttons.createEl('button', { text: 'Abbrechen' }).addEventListener('click', () => this.close());
+    const confirm = buttons.createEl('button', { text: 'Endgültig löschen', cls: 'mod-warning' });
+    confirm.addEventListener('click', () => { this.close(); this.onConfirm(); });
+  }
+  onClose() { this.contentEl.empty(); }
+}
 class SubjectManager extends Modal {
   constructor(app, plugin) { super(app); this.plugin = plugin; }
   onOpen() {
     this.modalEl.addClass('fln-glass-modal');
     const c = this.contentEl; c.addClass('fln-subject-manager'); c.empty();
     c.createEl('h2', { text: 'Fächer verwalten' });
-    c.createEl('p', { text: 'Entfernte Fächer und Werte verschwinden aus der Auswahl. Deine bisherigen Einträge behalten ihre Zuordnung.', cls: 'fln-caption' });
+    c.createEl('p', { text: 'Entfernte Fächer und Werte verschwinden aus der Auswahl. Unter „Entfernt“ kannst du Fächer endgültig löschen. Deine bisherigen Einträge behalten ihre Zuordnung.', cls: 'fln-caption' });
     const addRow = c.createDiv('fln-subject-add');
     const input = addRow.createEl('input', { type: 'text', attr: { placeholder: 'Neues Fach', 'aria-label': 'Neues Fach', autocomplete: 'off' } });
     const add = addRow.createEl('button', { text: 'Hinzufügen', cls: 'mod-cta' });
@@ -446,7 +460,7 @@ class SubjectManager extends Modal {
       const name = input.value.trim();
       if (!name) return;
       add.disabled = true;
-      try { this.plugin.subjectColor(name); await this.plugin.setSubjectRemoved(name, false); this.onOpen(); }
+      try { this.plugin.subjectColor(name); await this.plugin.addSubject(name); this.onOpen(); }
       catch (_) { add.disabled = false; new Notice('Das Fach konnte nicht gespeichert werden.'); }
     });
     for (const removed of [false, true]) {
@@ -457,6 +471,7 @@ class SubjectManager extends Modal {
         const row = c.createDiv('fln-subject-row');
         const label = row.createSpan({ text: name });
         paint(label, name, false, this.plugin.subjectColor(name));
+        const count = removed ? this.plugin.subjectEntryCount(name) : 0;
         const color = row.createEl('input', { type: 'color', cls: 'fln-subject-color', attr: { 'aria-label': `Farbe für ${name}`, title: 'Fachfarbe ändern' } });
         const context = document.createElement('canvas').getContext('2d');
         context.fillStyle = this.plugin.subjectColor(name)[2];
@@ -476,12 +491,22 @@ class SubjectManager extends Modal {
           try { await this.plugin.setSubjectHidden(name, !hidden); this.onOpen(); }
           catch (error) { visibility.disabled = false; new Notice(error.message); }
         };
+        // Color and visibility only matter for removed subjects that entries still use.
+        if (removed && !hidden && !count) { color.remove(); visibility.remove(); }
         const button = row.createEl('button', { text: removed ? 'Wiederherstellen' : 'Entfernen' });
         button.addEventListener('click', async () => {
           button.disabled = true;
           try { await this.plugin.setSubjectRemoved(name, !removed); this.onOpen(); }
           catch (_) { button.disabled = false; new Notice('Die Änderung konnte nicht gespeichert werden.'); }
         });
+        if (!removed) continue;
+        const purge = row.createEl('button', { text: 'Endgültig löschen', cls: 'fln-subject-delete' });
+        const remove = async () => {
+          purge.disabled = true;
+          try { await this.plugin.deleteSubject(name); new Notice(`„${name}“ endgültig gelöscht.`); this.onOpen(); }
+          catch (error) { purge.disabled = false; new Notice(`Löschen fehlgeschlagen: ${error.message}`); }
+        };
+        purge.addEventListener('click', () => count ? new ConfirmSubjectDelete(this.app, name, count, remove).open() : remove());
       }
     }
     for (const [key, title] of [['klausur', 'Klausur'], ['status', 'Status']]) {
@@ -525,14 +550,12 @@ module.exports = class Fehlerfarben extends Plugin {
     if (loadPrism) prism = await loadPrism().catch(() => null);
     const data = await this.loadData();
     this.settings = data && typeof data === 'object' ? data : {};
-    const base = this.baseFile();
     this.hiddenSubjects = new Set();
-    if (base) {
-      const data = parseYaml(await this.app.vault.cachedRead(base));
-      this.hiddenSubjects = this.hiddenFromFilters(data.filters);
-    }
     this.settings.subjectColors = this.settings.subjectColors || {};
     this.settings.removedSubjects = Array.isArray(this.settings.removedSubjects) ? this.settings.removedSubjects.filter(s => typeof s === 'string') : [];
+    for (const key of ['deletedSubjects', 'addedSubjects']) {
+      this.settings[key] = Array.isArray(this.settings[key]) ? this.settings[key].filter(s => typeof s === 'string') : [];
+    }
     const removedOptions = this.settings.removedOptions && typeof this.settings.removedOptions === 'object' ? this.settings.removedOptions : {};
     this.settings.removedOptions = {};
     for (const key of ['klausur', 'status']) {
@@ -631,6 +654,12 @@ module.exports = class Fehlerfarben extends Plugin {
     let timer;
     const schedule = () => { clearTimeout(timer); timer = setTimeout(process, 90); };
     this.scheduleRefresh = schedule;
+    this.filterPropertySuggestions();
+    // At startup the vault is indexed only after plugins load, so the base file is not known before this.
+    this.app.workspace.onLayoutReady(() => this.loadHiddenSubjects());
+    this.registerEvent(this.app.vault.on('modify', file => {
+      if (file === this.baseFile()) this.loadHiddenSubjects();
+    }));
     // Handle image controls before Bases' capture listeners can open the cell
     // editor and remove the image preview underneath the pointer.
     for (const type of ['pointerdown', 'mousedown', 'click', 'dblclick']) {
@@ -942,7 +971,7 @@ module.exports = class Fehlerfarben extends Plugin {
         if (!this.mathReady) {
           this.mathReady = loadMathJax().then(() => {
             if (!this.mathStopped) { this.mathAvailable = true; schedule(); }
-          }).catch(() => { new Notice('Die Formeldarstellung konnte nicht geladen werden. Der LaTeX-Text bleibt erhalten.'); });
+          }).catch(() => { this.mathReady = null; new Notice('Die Formeldarstellung konnte nicht geladen werden. Der LaTeX-Text bleibt erhalten.'); });
         }
         continue;
       }
@@ -955,7 +984,7 @@ module.exports = class Fehlerfarben extends Plugin {
         await this.app.fileManager.processFrontMatter(file, data => {
           data[prop] = moveImageLine(String(data[prop] || ''), oldLine, newLine, direction);
         });
-        this.recordUndo({ type: 'file', path: file.path, content: before });
+        this.recordUndo({ type: 'file', path: file.path, content: before, message: 'Bildänderung zurückgenommen.' });
         this.scheduleRefresh();
       }));
       // Never replace source.textContent: native cell editing must receive the original LaTeX.
@@ -1172,6 +1201,34 @@ module.exports = class Fehlerfarben extends Plugin {
     }
     return names;
   }
+  // Hiding rows by CSS leaves them reachable by keyboard, so removed values are dropped at the source.
+  filterPropertySuggestions() {
+    const cache = this.app.metadataCache;
+    const original = cache.getFrontmatterPropertyValuesForKey;
+    if (typeof original !== 'function') return;
+    const filtered = key => {
+      const values = original.call(cache, key);
+      const name = String(key).toLowerCase();
+      if (!OPTION_KEYS.includes(name) || !Array.isArray(values)) return values;
+      const all = name === 'fach' ? [...new Set([...values, ...(this.settings.addedSubjects || [])])] : values;
+      return all.filter(value => !this.isOptionRemoved(name, value));
+    };
+    const own = Object.hasOwn(cache, 'getFrontmatterPropertyValuesForKey');
+    cache.getFrontmatterPropertyValuesForKey = filtered;
+    this.register(() => {
+      if (cache.getFrontmatterPropertyValuesForKey !== filtered) return;
+      if (own) cache.getFrontmatterPropertyValuesForKey = original;
+      else delete cache.getFrontmatterPropertyValuesForKey;
+    });
+  }
+  async loadHiddenSubjects() {
+    const base = this.baseFile();
+    if (!base) return;
+    try {
+      this.hiddenSubjects = this.hiddenFromFilters(parseYaml(await this.app.vault.cachedRead(base))?.filters);
+    } catch (_) { return; }
+    this.scheduleRefresh?.();
+  }
   async setSubjectHidden(name, hidden) {
     const file = this.baseFile();
     if (!file) throw new Error('Fehlerliste.base wurde nicht gefunden.');
@@ -1204,6 +1261,17 @@ module.exports = class Fehlerfarben extends Plugin {
   baseFile() {
     const file = this.app.vault.getAbstractFileByPath(`${ROOT}/Fehlerliste.base`);
     return file instanceof TFile ? file : null;
+  }
+  // Prefer a tab that already shows the list, so that no other note (or the questions window) is replaced.
+  async showList() {
+    const { workspace } = this.app;
+    const base = this.baseFile();
+    if (!base) return;
+    const isList = leaf => leaf?.view?.file === base;
+    if (isList(workspace.activeLeaf)) return;
+    const open = (workspace.getLeavesOfType('bases') || []).find(isList);
+    if (open) workspace.setActiveLeaf(open, { focus: true });
+    else await workspace.getLeaf(false).openFile(base);
   }
   viewName() {
     const table = this.openTables()[0];
@@ -1321,7 +1389,9 @@ module.exports = class Fehlerfarben extends Plugin {
       const raw = this.app.metadataCache.getFileCache(file)?.frontmatter?.Fach;
       for (const value of (Array.isArray(raw) ? raw : [raw])) if (typeof value === 'string' && value.trim()) used.add(value.trim());
     }
-    const subjects = [...used].filter(name => !this.hiddenSubjects.has(name)).sort((a, b) => a.localeCompare(b, 'de'));
+    const subjects = [...used].filter(name => !this.hiddenSubjects.has(name) &&
+      // A deleted subject stays only while it is ticked, so that it can be unticked.
+      (!this.isSubjectDeleted(name) || values.Fach.includes(name))).sort((a, b) => a.localeCompare(b, 'de'));
     section('Fächer', 'Fach', subjects);
     section('Klausur', 'Klausur', ['JA', 'NEIN']);
     panel.createEl('button', { text: 'Alle Schnellfilter entfernen' }).onclick = () => {
@@ -1452,7 +1522,7 @@ module.exports = class Fehlerfarben extends Plugin {
     try {
       if (action.type === 'bases') {
         // Skip markers whose edit Bases already undid itself.
-        if (!action.table.undoStack?.length) { this.undoing = false; return this.undoLast(); }
+        if (!action.table.undoStack?.length) { this.undoing = false; return await this.undoLast(); }
         await action.table.undoTransaction();
       } else if (action.type === 'delete') {
         if (this.app.vault.getAbstractFileByPath(action.path)) return new Notice('Der Eintrag existiert bereits.');
@@ -1469,7 +1539,7 @@ module.exports = class Fehlerfarben extends Plugin {
       } else if (action.type === 'file') {
         const file = this.app.vault.getAbstractFileByPath(action.path);
         if (file instanceof TFile) { await this.app.vault.modify(file, action.content); this.refreshQuickFilterLabel(); }
-        new Notice('Filter zurückgesetzt.');
+        new Notice(action.message || 'Filter zurückgesetzt.');
       } else if (action.type === 'widths') {
         const state = this.limitedTables.get(action.table);
         if (!state) return;
@@ -1681,7 +1751,8 @@ module.exports = class Fehlerfarben extends Plugin {
     return (cell?.closest('.fln-base') && property === 'fach') ||
       Boolean(active?.closest?.('.metadata-property-value') && row?.getAttribute('data-property-key')?.toLowerCase() === 'fach');
   }
-  isSubjectRemoved(name) { return this.settings.removedSubjects.includes(name); }
+  isSubjectDeleted(name) { return (this.settings.deletedSubjects || []).includes(name); }
+  isSubjectRemoved(name) { return this.settings.removedSubjects.includes(name) || this.isSubjectDeleted(name); }
   isOptionRemoved(key, value) {
     return key === 'fach' ? this.hiddenSubjects.has(value) || this.isSubjectRemoved(value) : (this.settings.removedOptions[key] || []).includes(value);
   }
@@ -1699,13 +1770,45 @@ module.exports = class Fehlerfarben extends Plugin {
     const left = values.filter(value => !this.isOptionRemoved(key, value));
     return left.length ? left : values;
   }
-  async setSubjectRemoved(name, removed) {
-    const previous = this.settings.removedSubjects;
-    const values = new Set(previous);
-    if (removed) values.add(name); else values.delete(name);
-    this.settings.removedSubjects = [...values];
+  async updateSettings(changes) {
+    const previous = {};
+    for (const key of Object.keys(changes)) previous[key] = this.settings[key];
+    Object.assign(this.settings, changes);
     try { await this.saveData(this.settings); }
-    catch (error) { this.settings.removedSubjects = previous; throw error; }
+    catch (error) { Object.assign(this.settings, previous); throw error; }
+  }
+  async setSubjectRemoved(name, removed) {
+    const without = key => (this.settings[key] || []).filter(value => value !== name);
+    const changes = { removedSubjects: without('removedSubjects') };
+    if (removed) { changes.removedSubjects.push(name); changes.addedSubjects = without('addedSubjects'); }
+    else changes.deletedSubjects = without('deletedSubjects');
+    await this.updateSettings(changes);
+  }
+  async addSubject(name) {
+    await this.setSubjectRemoved(name, false);
+    // Offered for new errors right away, even before the first entry uses it.
+    await this.updateSettings({ addedSubjects: [...new Set([...(this.settings.addedSubjects || []), name])] });
+  }
+  subjectEntryCount(name) {
+    return this.app.vault.getMarkdownFiles().filter(file => {
+      if (!this.isErrorEntry(file)) return false;
+      const raw = this.app.metadataCache.getFileCache(file)?.frontmatter?.Fach;
+      return (Array.isArray(raw) ? raw : [raw]).some(value => typeof value === 'string' && value.trim() === name);
+    }).length;
+  }
+  async deleteSubject(name) {
+    const used = this.subjectEntryCount(name) > 0;
+    // Entries that still use the subject keep its color and stay hidden if they were hidden.
+    if (!used && this.hiddenSubjects?.has(name)) await this.setSubjectHidden(name, false);
+    const without = key => (this.settings[key] || []).filter(value => value !== name);
+    const changes = {
+      removedSubjects: without('removedSubjects'), addedSubjects: without('addedSubjects'),
+      // Remember the name: built-in subjects and old notes would otherwise bring it back.
+      deletedSubjects: [...without('deletedSubjects'), name]
+    };
+    if (!used) changes.subjectColors = Object.fromEntries(Object.entries(this.settings.subjectColors).filter(([key]) => key !== name));
+    if (this.settings.lastUsedSubject === name) changes.lastUsedSubject = '';
+    await this.updateSettings(changes);
   }
   lastEntryDefaults() {
     const latest = this.app.vault.getMarkdownFiles().filter(file => this.isErrorEntry(file))
@@ -1745,6 +1848,7 @@ module.exports = class Fehlerfarben extends Plugin {
         if (typeof value === 'string' && value.trim()) used.add(value.trim());
       }
     }
+    for (const name of this.settings.addedSubjects || []) used.add(name);
     return [...used].filter(name => !this.hiddenSubjects.has(name) && !this.isSubjectRemoved(name)).sort((a, b) => a.localeCompare(b, 'de'));
   }
   subjects(includeRemoved = false) {
@@ -1756,7 +1860,7 @@ module.exports = class Fehlerfarben extends Plugin {
         if (typeof value === 'string' && value.trim()) all.add(value.trim());
       }
     }
-    return [...all].filter(name => includeRemoved || !this.isSubjectRemoved(name)).sort((a,b) => a.localeCompare(b, 'de'));
+    return [...all].filter(name => !this.isSubjectDeleted(name) && (includeRemoved || !this.isSubjectRemoved(name))).sort((a,b) => a.localeCompare(b, 'de'));
   }
   async setSubjectColor(name, hex) {
     if (!/^#[0-9a-f]{6}$/i.test(hex)) return;
@@ -1776,7 +1880,7 @@ module.exports = class Fehlerfarben extends Plugin {
     });
     this.scheduleRefresh();
   }
-  subjectColor(value) {
+  subjectColor(value, persist = true) {
     if (Object.hasOwn(this.settings.subjectColors, value)) return this.settings.subjectColors[value];
     if (Object.hasOwn(COLORS, value)) return COLORS[value];
     // Choose the most distinct available hue; persist it so it does not change later.
@@ -1791,6 +1895,7 @@ module.exports = class Fehlerfarben extends Plugin {
       if (d > distance) { best = hue; distance = d; }
     }
     const colors = [`hsl(${best}, 50%, 89%)`, `hsl(${best}, 50%, 28%)`, `hsl(${best}, 50%, 50%)`];
+    if (!persist) return colors;
     Object.defineProperty(this.settings.subjectColors, value, { value: colors, enumerable: true, writable: true, configurable: true });
     clearTimeout(this.colorSaveTimer);
     this.colorSaveTimer = setTimeout(() => this.saveData(this.settings).catch(() => new Notice('Fachfarbe konnte nicht dauerhaft gespeichert werden.')), 200);
@@ -1844,7 +1949,7 @@ module.exports = class Fehlerfarben extends Plugin {
     document.querySelectorAll('.fln-option-menu').forEach(x => x.classList.remove('fln-option-menu'));
     for (const [cell] of this.mathPreviews || []) this.clearMathPreview(cell);
     document.body.classList.remove('fln-text-edit');
-    document.querySelectorAll('.fln-new, .fln-manage, .fln-pdf, .fln-filter, .fln-print').forEach(x => x.remove());
+    document.querySelectorAll('.fln-new, .fln-manage, .fln-pdf, .fln-filter, .fln-questions, .fln-print').forEach(x => x.remove());
     document.querySelectorAll('.fln-shell').forEach(x => { x.style.removeProperty('--fln-font-size'); x.classList.remove('fln-shell'); });
     document.querySelectorAll('.fln-hidden-subject').forEach(x => x.classList.remove('fln-hidden-subject'));
     document.querySelectorAll('.fln-base').forEach(x => x.classList.remove('fln-base'));

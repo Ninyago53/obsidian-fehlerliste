@@ -208,9 +208,13 @@ body.fln-text-edit .suggestion-popover { display: none !important; }
 .fln-caption { color: var(--text-muted); line-height: 1.6; max-width: 48ch; }
 .fln-subject-add { display: flex; gap: 8px; margin: 24px 0; }
 .fln-subject-add input { flex: 1; min-width: 0; }
-.fln-subject-row { display: flex; gap: 16px; align-items: center; justify-content: space-between; min-height: 48px; border-bottom: 1px solid var(--fln-edge); }
+.fln-subject-row > span { margin-inline-end: auto; }
+.fln-subject-row button { flex-shrink: 0; }
+.fln-subject-row { display: flex; gap: 4px 12px; align-items: center; justify-content: space-between; min-height: 48px; border-bottom: 1px solid var(--fln-edge); }
+.fln-subject-row:has(.fln-subject-delete) { flex-wrap: wrap; justify-content: flex-end; }
 .fln-subject-row button { background: transparent; box-shadow: none; color: var(--text-muted); font-size: 12px; }
 .fln-subject-row button:hover { color: var(--text-normal); background: color-mix(in srgb, var(--text-normal) 4%, transparent); }
+.fln-subject-row .fln-subject-delete, .fln-subject-row .fln-subject-delete:hover { color: var(--text-error); }
 .fln-subject-row .fln-subject-color { margin-inline-start: auto; width: 32px; height: 28px; padding: 2px; cursor: pointer; flex-shrink: 0; }
 .fln-hidden-subject { display: none !important; }
 @media (prefers-reduced-transparency: reduce) {

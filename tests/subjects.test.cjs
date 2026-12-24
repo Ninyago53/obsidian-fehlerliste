@@ -1,0 +1,37 @@
+const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const MAIN=require('node:path').join(__dirname,'..','main.js');
+function fx({entries=[],base='',failSave=false}={}){
+  const saves=[],notices=[];class TFile{constructor(p,c,fm){this.path=p;this.extension=p.split('.').pop();this.content=c;this.fm=fm;this.stat={ctime:1}}}
+  const files=new Map();const add=(p,c,fm)=>files.set(p,new TFile(p,c,fm));
+  entries.forEach((f,i)=>add(`Fehlerliste-Notion/Einträge/${i}.md`,'x',{Fach:[f]}));
+  add('Fehlerliste-Notion/Fehlerliste.base',base);
+  const app={vault:{getAbstractFileByPath:p=>files.get(p),getMarkdownFiles:()=>[...files.values()].filter(f=>f.extension==='md'),
+    cachedRead:async f=>f.content,read:async f=>f.content,modify:async(f,c)=>{f.content=c},process:async(f,fn)=>{f.content=fn(f.content)},
+    create:async(p,c)=>{add(p,c,{});return files.get(p)},createFolder:async p=>files.set(p,{path:p,children:[]})},
+    fileManager:{trashFile:async f=>files.delete(f.path)},
+    metadataCache:{getFileCache:f=>({frontmatter:f.fm}),getFrontmatterPropertyValuesForKey:k=>k==='Fach'?['Allgemein','Physik','Chemie']:['mid','leicht']},
+    workspace:{getLeavesOfType:()=>[]}};
+  class Plugin{constructor(a){this.app=a;this.cl=[]}register(f){this.cl.push(f)}async saveData(d){if(p.fail)throw Error('disk');saves.push(JSON.parse(JSON.stringify(d)))}}
+  const ctx=vm.createContext({module:{exports:{}},require:()=>({Plugin,Modal:class{},TFile,Notice:class{constructor(m){notices.push(m)}},normalizePath:x=>x,parseYaml:JSON.parse,stringifyYaml:JSON.stringify}),setTimeout,clearTimeout,Date,console,document:{querySelectorAll:()=>[]}});
+  vm.runInContext(fs.readFileSync(MAIN,'utf8'),ctx);const p=new ctx.module.exports(app);
+  p.settings={subjectColors:{Junk:['a','b','c'],Physik:['a','b','c']},removedSubjects:['Junk'],deletedSubjects:[],addedSubjects:[],removedOptions:{klausur:[],status:[]}};p.hiddenSubjects=new Set();p.undoStack=[];
+  return {p,files,saves,notices,app};}
+const rule=n=>`!list(note.Fach).contains(${JSON.stringify(n)})`;
+test('unused subject is purged incl. color, stays gone after restart',async()=>{const {p,saves}=fx();await p.deleteSubject('Junk');
+  assert(!p.subjects(true).includes('Junk'));const s=saves.at(-1);assert(!('Junk' in s.subjectColors));assert(!s.removedSubjects.includes('Junk'));
+  const q=fx().p;q.settings=s;assert(!q.subjects(true).includes('Junk'));});
+test('built-in subject stays gone',async()=>{const {p}=fx();const n=p.subjects(true).find(x=>x!=='Junk'&&x!=='Physik');await p.deleteSubject(n);assert(!p.subjects(true).includes(n));});
+test('used subject: entry and color untouched, gone from lists; re-adding restores',async()=>{const {p,files}=fx({entries:['Physik']});assert.equal(p.subjectEntryCount('Physik'),1);await p.deleteSubject('Physik');
+  assert.equal(files.get('Fehlerliste-Notion/Einträge/0.md').fm.Fach[0],'Physik');assert(p.settings.subjectColors.Physik);assert(!p.subjects(true).includes('Physik'));assert(!p.usedSubjects().includes('Physik'));
+  await p.addSubject('Physik');assert(p.usedSubjects().includes('Physik'));});
+test('failed save rolls back',async()=>{const {p}=fx();p.fail=true;await assert.rejects(p.deleteSubject('Junk'));assert(p.settings.removedSubjects.includes('Junk'));assert(p.settings.subjectColors.Junk);assert(!p.settings.deletedSubjects.includes('Junk'));});
+test('typing previews do not register subjects',()=>{const {p}=fx();p.subjectColor('Halb',false);assert(!('Halb' in p.settings.subjectColors));});
+test('suggestions drop deleted/hidden/removed values and unload restores original',()=>{const {p,app}=fx();const o=app.metadataCache.getFrontmatterPropertyValuesForKey;p.settings.deletedSubjects=['Allgemein'];p.hiddenSubjects=new Set(['Chemie']);p.settings.removedOptions.status=['leicht'];p.settings.addedSubjects=['Neu'];p.filterPropertySuggestions();
+  assert.equal(app.metadataCache.getFrontmatterPropertyValuesForKey('Fach').join(),'Physik,Neu');assert.equal(app.metadataCache.getFrontmatterPropertyValuesForKey('Status').join(),'mid');p.cl.forEach(f=>f());assert.equal(app.metadataCache.getFrontmatterPropertyValuesForKey,o);});
+test('hidden subjects load; broken base file does not throw',async()=>{const {p,files}=fx({base:JSON.stringify({filters:{and:[rule('Chemie')]}})});await p.loadHiddenSubjects();assert(p.hiddenSubjects.has('Chemie'));files.get('Fehlerliste-Notion/Fehlerliste.base').content='{kaputt';await p.loadHiddenSubjects();assert(p.hiddenSubjects.has('Chemie'));});
+test('deleting an unused hidden subject also removes its filter rule',async()=>{const {p,files}=fx({base:JSON.stringify({filters:{and:[rule('Junk'),'x']},views:[]})});await p.loadHiddenSubjects();await p.deleteSubject('Junk');assert.equal(files.get('Fehlerliste-Notion/Fehlerliste.base').content,'{"filters":{"and":["x"]},"views":[]}');});
+test('undo: delete, create, filter, option',async()=>{const {p,files,notices}=fx({base:'neu'});const b=files.get('Fehlerliste-Notion/Fehlerliste.base');
+  p.undoStack=[{type:'file',path:b.path,content:'alt'}];await p.undoLast();assert.equal(b.content,'alt');
+  files.set('Fehlerliste-Notion/Einträge',{});p.undoStack=[{type:'delete',path:'Fehlerliste-Notion/Einträge/w.md',content:'c'}];await p.undoLast();assert.equal(files.get('Fehlerliste-Notion/Einträge/w.md').content,'c');
+  p.undoStack=[{type:'create',path:'Fehlerliste-Notion/Einträge/w.md'}];await p.undoLast();assert(!files.has('Fehlerliste-Notion/Einträge/w.md'));
+  await p.setOptionRemoved('fach','Physik',true);p.undoStack=[{type:'option',key:'fach',value:'Physik'}];await p.undoLast();assert(!p.isSubjectRemoved('Physik'));assert(!notices.some(n=>/fehlgeschlagen/.test(n)),notices.join());});

@@ -1,6 +1,6 @@
 {
   "name": "obsidian-fehlerliste",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "private": true,
   "description": "Verwalte Lernfehler in einer farbigen Tabelle mit Fächern, LaTeX, Filtern und PDF-Export.",
   "license": "MIT",
