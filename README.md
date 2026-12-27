@@ -68,7 +68,7 @@ Dein Vault/
 - Die Erweiterung ist **noch nicht im offiziellen Community-Verzeichnis**. Die Installation erfolgt über diese GitHub-Downloads.
 - Der Fehlerordner heißt intern **Fehlerliste-Notion**. Für die automatische Zuordnung diesen Namen beibehalten.
 - LaTeX nutzt Obsidian/MathJax für mathematische Ausdrücke, keinen vollständigen TeX-Dokumentcompiler. Außerhalb der Bearbeitung erscheint die Formel; beim Anklicken der Quelltext.
-- Entfernte Fächer werden aus der Auswahl genommen und lassen sich unter „Entfernt“ endgültig löschen. Die Zuordnung bereits gespeicherter Fehler bleibt erhalten.
+- Entfernte Fächer werden aus der Auswahl genommen und lassen sich unter „Entfernt“ endgültig löschen. Ein Klick auf „Entfernt“ klappt die Liste ein und wieder aus. Die Zuordnung bereits gespeicherter Fehler bleibt erhalten.
 - Der PDF-Export nutzt die Desktop-Druckschnittstelle und speichert in Downloads. Vor großen Änderungen eine Vault-Sicherung anlegen; Rückgängig ersetzt kein Backup.
 
 ## Lokal und nachvollziehbar

@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.6.2
+
+- „Entfernt“ in der Fächerverwaltung lässt sich per Klick ein- und ausklappen; der Zustand bleibt gespeichert.
+- Die Knöpfe entfernter Fächer passen auch bei längeren Namen in eine Zeile.
+- `scripts/install.py` überträgt den Entwicklungsstand in einen Vault und behält dessen Fächer.
+
 ## 1.6.1
 
 - Entfernte Fächer lassen sich endgültig löschen; Einträge bleiben erhalten.

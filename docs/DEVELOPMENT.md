@@ -9,6 +9,10 @@ npm run build
 
 Die Tests verwenden isolierte Obsidian-/DOM-Stubs. Sie prüfen Einrichtung ohne Überschreiben, wiederholte Einrichtung, Datum, Fachverwaltung, Text-/Formelaufteilung und die Paketstruktur. Sie ersetzen keinen vollständigen visuellen Test in Obsidian. Vor einer Veröffentlichung sollte der Starter in einem neuen Test-Vault mit der aktuellen Desktop-Version geöffnet werden.
 
+## Im eigenen Vault ausprobieren
+
+`python3 scripts/install.py "/Pfad/zum/Vault"` kopiert das Plugin in einen Vault. Bereits angepasste Fächer im installierten Plugin und die `data.json` bleiben erhalten. Danach Obsidian neu laden.
+
 ## Version veröffentlichen
 
 1. `manifest.json`, `package.json` und `versions.json` synchron aktualisieren.

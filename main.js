@@ -463,12 +463,26 @@ class SubjectManager extends Modal {
       try { this.plugin.subjectColor(name); await this.plugin.addSubject(name); this.onOpen(); }
       catch (_) { add.disabled = false; new Notice('Das Fach konnte nicht gespeichert werden.'); }
     });
+    // Removed values fold away; the state is kept for the next time the dialog opens.
+    const foldable = (key, title) => {
+      const details = c.createEl('details', { cls: 'fln-subject-fold' });
+      details.open = !this.plugin.settings.foldedSections?.[key];
+      details.createEl('summary').createEl('h3', { text: title });
+      details.addEventListener('toggle', () => {
+        const folded = this.plugin.settings.foldedSections || {};
+        if (Boolean(folded[key]) === !details.open) return;
+        this.plugin.updateSettings({ foldedSections: { ...folded, [key]: !details.open } })
+          .catch(() => new Notice('Die Ansicht konnte nicht gespeichert werden.'));
+      });
+      return details;
+    };
     for (const removed of [false, true]) {
       const values = this.plugin.subjects(true).filter(name => this.plugin.isSubjectRemoved(name) === removed);
       if (!values.length) continue;
-      c.createEl('h3', { text: removed ? 'Entfernt' : 'Verfügbar' });
+      const section = removed ? foldable('fach', 'Entfernt') : c;
+      if (!removed) c.createEl('h3', { text: 'Verfügbar' });
       for (const name of values) {
-        const row = c.createDiv('fln-subject-row');
+        const row = section.createDiv('fln-subject-row');
         const label = row.createSpan({ text: name });
         paint(label, name, false, this.plugin.subjectColor(name));
         const count = removed ? this.plugin.subjectEntryCount(name) : 0;
@@ -512,9 +526,9 @@ class SubjectManager extends Modal {
     for (const [key, title] of [['klausur', 'Klausur'], ['status', 'Status']]) {
       const values = this.plugin.settings.removedOptions[key];
       if (!values.length) continue;
-      c.createEl('h3', { text: `Entfernt – ${title}` });
+      const section = foldable(key, `Entfernt – ${title}`);
       for (const name of values) {
-        const row = c.createDiv('fln-subject-row');
+        const row = section.createDiv('fln-subject-row');
         paint(row.createSpan({ text: name }), name, true);
         const button = row.createEl('button', { text: 'Wiederherstellen' });
         button.addEventListener('click', async () => {
