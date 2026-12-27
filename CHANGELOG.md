@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.6.3
+
+- ⌘Z nimmt nach einer Bild- oder Filteränderung nur diese Änderung zurück. Später geschriebener Text und spätere Tabellenänderungen bleiben erhalten.
+- Malzeichen und Potenzen wie `2*3*4` oder `x**2 + y**2` werden nicht mehr als Fettschrift dargestellt.
+- Können nach dem Anlegen eines Eintrags die Einstellungen nicht gespeichert werden, entsteht beim erneuten Speichern kein doppelter Eintrag mehr.
+
 ## 1.6.2
 
 - „Entfernt“ in der Fächerverwaltung lässt sich per Klick ein- und ausklappen; der Zustand bleibt gespeichert.

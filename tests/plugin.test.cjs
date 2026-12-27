@@ -90,6 +90,14 @@ test('math parser supports mixed text, multiple formulas and unclosed delimiters
   assert.equal(vm.runInContext('mathParts("Unvollständig $$x").some(p=>\'math\'in p)',context),false);
 });
 
+test('asterisks between operands stay visible while bold text is still recognised',()=>{
+  const {context}=fixture();
+  const show=text=>{context.input=text;return vm.runInContext("formattedParts(input).map(p=>'bold'in p?'<'+p.bold+'>':p.text).join('')",context);};
+  for(const text of ['2*3*4 = 24','x*y und z*w','x**2 + y**2','(a+b)*c*(d)','ä*ö*ü']) assert.equal(show(text),text);
+  assert.equal(show('*fett* und **auch**, (*so*)'),'<fett> und <auch>, (<so>)');
+  assert.equal(show('Fehler*liste* und 2*3*4 *fett*'),'Fehler<liste> und 2*3*4 <fett>');
+});
+
 test('public desktop manifest, version files and plugin syntax are consistent',()=>{
   const manifest=require('../manifest.json'), pkg=require('../package.json'),versions=require('../versions.json');
   assert.equal(manifest.version,pkg.version);assert.equal(versions[manifest.version],manifest.minAppVersion);

@@ -8,7 +8,7 @@ function fx({entries=[],base='',failSave=false}={}){
   const app={vault:{getAbstractFileByPath:p=>files.get(p),getMarkdownFiles:()=>[...files.values()].filter(f=>f.extension==='md'),
     cachedRead:async f=>f.content,read:async f=>f.content,modify:async(f,c)=>{f.content=c},process:async(f,fn)=>{f.content=fn(f.content)},
     create:async(p,c)=>{add(p,c,{});return files.get(p)},createFolder:async p=>files.set(p,{path:p,children:[]})},
-    fileManager:{trashFile:async f=>files.delete(f.path)},
+    fileManager:{trashFile:async f=>files.delete(f.path),processFrontMatter:async(f,fn)=>{fn(f.fm)}},
     metadataCache:{getFileCache:f=>({frontmatter:f.fm}),getFrontmatterPropertyValuesForKey:k=>k==='Fach'?['Allgemein','Physik','Chemie']:['mid','leicht']},
     workspace:{getLeavesOfType:()=>[]}};
   class Plugin{constructor(a){this.app=a;this.cl=[]}register(f){this.cl.push(f)}async saveData(d){if(p.fail)throw Error('disk');saves.push(JSON.parse(JSON.stringify(d)))}}
@@ -30,8 +30,40 @@ test('suggestions drop deleted/hidden/removed values and unload restores origina
   assert.equal(app.metadataCache.getFrontmatterPropertyValuesForKey('Fach').join(),'Physik,Neu');assert.equal(app.metadataCache.getFrontmatterPropertyValuesForKey('Status').join(),'mid');p.cl.forEach(f=>f());assert.equal(app.metadataCache.getFrontmatterPropertyValuesForKey,o);});
 test('hidden subjects load; broken base file does not throw',async()=>{const {p,files}=fx({base:JSON.stringify({filters:{and:[rule('Chemie')]}})});await p.loadHiddenSubjects();assert(p.hiddenSubjects.has('Chemie'));files.get('Fehlerliste-Notion/Fehlerliste.base').content='{kaputt';await p.loadHiddenSubjects();assert(p.hiddenSubjects.has('Chemie'));});
 test('deleting an unused hidden subject also removes its filter rule',async()=>{const {p,files}=fx({base:JSON.stringify({filters:{and:[rule('Junk'),'x']},views:[]})});await p.loadHiddenSubjects();await p.deleteSubject('Junk');assert.equal(files.get('Fehlerliste-Notion/Fehlerliste.base').content,'{"filters":{"and":["x"]},"views":[]}');});
-test('undo: delete, create, filter, option',async()=>{const {p,files,notices}=fx({base:'neu'});const b=files.get('Fehlerliste-Notion/Fehlerliste.base');
-  p.undoStack=[{type:'file',path:b.path,content:'alt'}];await p.undoLast();assert.equal(b.content,'alt');
+test('undo: delete, create, option',async()=>{const {p,files,notices}=fx();
   files.set('Fehlerliste-Notion/Einträge',{});p.undoStack=[{type:'delete',path:'Fehlerliste-Notion/Einträge/w.md',content:'c'}];await p.undoLast();assert.equal(files.get('Fehlerliste-Notion/Einträge/w.md').content,'c');
   p.undoStack=[{type:'create',path:'Fehlerliste-Notion/Einträge/w.md'}];await p.undoLast();assert(!files.has('Fehlerliste-Notion/Einträge/w.md'));
   await p.setOptionRemoved('fach','Physik',true);p.undoStack=[{type:'option',key:'fach',value:'Physik'}];await p.undoLast();assert(!p.isSubjectRemoved('Physik'));assert(!notices.some(n=>/fehlgeschlagen/.test(n)),notices.join());});
+const BASE='Fehlerliste-Notion/Fehlerliste.base';
+test('undoing a quick filter keeps later changes to the table',async()=>{
+  const {p,files,notices}=fx({base:JSON.stringify({views:[{name:'Liste',filters:{and:['eigener','note.Fach.containsAny("Chemie")']}}]})});
+  await p.setQuickFilter('Fach','Physik',true);
+  const changed=JSON.parse(files.get(BASE).content);
+  assert.deepEqual(changed.views[0].filters.and,['eigener','note.Fach.containsAny("Chemie", "Physik")']);
+  changed.views[0].sort=['neu'];files.get(BASE).content=JSON.stringify(changed);
+  await p.undoLast();
+  assert.deepEqual(JSON.parse(files.get(BASE).content),{views:[{name:'Liste',filters:{and:['eigener','note.Fach.containsAny("Chemie")']},sort:['neu']}]});
+  assert(notices.includes('Filter zurückgesetzt.'));
+});
+test('undoing a quick filter never writes to another view',async()=>{
+  const {p,files,notices}=fx({base:JSON.stringify({views:[{name:'Liste'}]})});
+  await p.setQuickFilter('Klausur','JA',true);
+  const renamed=files.get(BASE).content.replace('Liste','Umbenannt');files.get(BASE).content=renamed;
+  await p.undoLast();assert.equal(files.get(BASE).content,renamed);assert(notices.some(n=>/fehlgeschlagen/.test(n)));
+});
+test('undoing an image change keeps later edits and refuses to overwrite newer text',async()=>{
+  const {p,files,notices}=fx({entries:['Physik']});const f=files.get('Fehlerliste-Notion/Einträge/0.md');
+  const old='Text\n![[b.png|320]]',next='Text\n![[b.png|500]]';f.fm.Fehlerbeschreibung=old;
+  const resize=()=>p.changeImage(f,'Fehlerbeschreibung','![[b.png|320]]','![[b.png|500]]',0);
+  await resize();assert.equal(f.fm.Fehlerbeschreibung,next);
+  f.content='später ergänzt';f.fm.Fach=['Chemie'];await p.undoLast();
+  assert.equal(f.fm.Fehlerbeschreibung,old);assert.equal(f.content,'später ergänzt');assert.equal(f.fm.Fach[0],'Chemie');
+  await resize();f.fm.Fehlerbeschreibung=next+'\nneu';await p.undoLast();
+  assert.equal(f.fm.Fehlerbeschreibung,next+'\nneu');assert(notices.some(n=>/inzwischen geändert/.test(n)));
+});
+test('a failed settings save does not report the created entry as failed',async()=>{
+  const {p,files,notices}=fx();p.fail=true;
+  const created=await p.createEntry({Fehlerbeschreibung:'x',Fach:['Physik'],Klausur:['NEIN'],'Wo Fehler':'',Status:['mid'],Datum:'2026-10-24'});
+  assert.equal(created.path,'Fehlerliste-Notion/Einträge/2026-10-24 – Fehler.md');assert(files.has(created.path));
+  assert.equal(p.undoStack.length,1);assert(notices.some(n=>/Eintrag ist gespeichert/.test(n)));
+});

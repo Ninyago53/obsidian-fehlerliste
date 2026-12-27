@@ -98,6 +98,9 @@ function formattedParts(text) {
     const parts = []; let last = 0;
     const pattern = /(?<![\\*])(\*\*|\*)(?!\s|\*)([^*]*?\S)(?<!\\)\1(?!\*)/g;
     for (const match of part.text.matchAll(pattern)) {
+      // Operands on both sides mean multiplication or a power (2*3*4, x**2 + y**2), not bold.
+      if (/[\p{L}\p{N}_)\]]$/u.test(part.text.slice(0, match.index)) &&
+        /^[\p{L}\p{N}_(\[]/u.test(part.text.slice(match.index + match[0].length))) continue;
       if (match.index > last) parts.push({ text: part.text.slice(last, match.index) });
       parts.push({ bold: match[2] });
       last = match.index + match[0].length;
@@ -396,23 +399,10 @@ class NewError extends Modal {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return new Notice('Bitte ein gültiges Datum auswählen.');
       save.disabled = true;
       try {
-        for (const folder of [ROOT, `${ROOT}/Einträge`]) {
-          if (!this.app.vault.getAbstractFileByPath(folder)) await this.app.vault.createFolder(folder);
-        }
-        const data = { Fehlerbeschreibung: description, Fach: [subject], Klausur: [fields.Klausur.value], 'Wo Fehler': fields['Wo fehler'].value.trim(), Status: [fields.status.value], Datum: date };
-        const stem = `${ROOT}/Einträge/${date} – Fehler`;
-        let path = `${stem}.md`, n = 2;
-        while (this.app.vault.getAbstractFileByPath(path)) path = `${stem} ${n++}.md`;
-        const created = await this.app.vault.create(normalizePath(path), `---\n${JSON.stringify(data, null, 2)}\n---\n## Erklärung / richtiger Lösungsweg\n\n`);
-        this.plugin.recordUndo({ type: 'create', path: created.path });
-        this.plugin.settings.lastUsedSubject = subject;
-        this.plugin.settings.lastEntryDefaults = { Fach: subject, Klausur: fields.Klausur.value, 'Wo Fehler': fields['Wo fehler'].value.trim(), Status: fields.status.value };
-        this.plugin.settings.lastEntryPath = created.path;
-        await this.plugin.setSubjectRemoved(subject, false);
-        this.plugin.subjectColor(subject);
+        await this.plugin.createEntry({ Fehlerbeschreibung: description, Fach: [subject], Klausur: [fields.Klausur.value], 'Wo Fehler': fields['Wo fehler'].value.trim(), Status: [fields.status.value], Datum: date });
         this.close();
         new Notice('Fehler gespeichert.');
-        await this.plugin.showList();
+        this.plugin.showList().catch(error => new Notice(`Die Fehlerliste konnte nicht geöffnet werden: ${error.message}`));
       } catch (e) { new Notice(`Speichern fehlgeschlagen: ${e.message}`); save.disabled = false; }
     });
   }
@@ -901,6 +891,28 @@ module.exports = class Fehlerfarben extends Plugin {
     });
   }
 
+  // Fails only while no entry exists yet, so that saving again never creates a duplicate.
+  async createEntry(data) {
+    const { vault } = this.app;
+    for (const folder of [ROOT, `${ROOT}/Einträge`]) {
+      if (!vault.getAbstractFileByPath(folder)) await vault.createFolder(folder);
+    }
+    const stem = `${ROOT}/Einträge/${data.Datum} – Fehler`;
+    let path = `${stem}.md`, n = 2;
+    while (vault.getAbstractFileByPath(path)) path = `${stem} ${n++}.md`;
+    const created = await vault.create(normalizePath(path), `---\n${JSON.stringify(data, null, 2)}\n---\n## Erklärung / richtiger Lösungsweg\n\n`);
+    this.recordUndo({ type: 'create', path: created.path });
+    const subject = data.Fach[0];
+    this.settings.lastUsedSubject = subject;
+    this.settings.lastEntryDefaults = { Fach: subject, Klausur: data.Klausur[0], 'Wo Fehler': data['Wo Fehler'], Status: data.Status[0] };
+    this.settings.lastEntryPath = created.path;
+    try {
+      await this.setSubjectRemoved(subject, false);
+      this.subjectColor(subject);
+    } catch (_) { new Notice('Der Eintrag ist gespeichert, aber die Plugin-Einstellungen konnten nicht gespeichert werden.'); }
+    return created;
+  }
+
   async setupVault({ open = true } = {}) {
     const created = [];
     for (const folder of [ROOT, `${ROOT}/Einträge`, `${ROOT}/Vorlagen`]) {
@@ -994,12 +1006,7 @@ module.exports = class Fehlerfarben extends Plugin {
       appendFormattedLines(preview, lines, (parent, line) => this.renderImage(parent, line, async (oldLine, newLine, direction) => {
         const file = this.openTables().flatMap(table => table.rows || []).find(row => row.el.contains(cell))?.entry?.file;
         if (!file || !this.isErrorEntry(file)) throw new Error('Eintrag nicht gefunden');
-        const before = await this.app.vault.read(file);
-        await this.app.fileManager.processFrontMatter(file, data => {
-          data[prop] = moveImageLine(String(data[prop] || ''), oldLine, newLine, direction);
-        });
-        this.recordUndo({ type: 'file', path: file.path, content: before, message: 'Bildänderung zurückgenommen.' });
-        this.scheduleRefresh();
+        await this.changeImage(file, prop, oldLine, newLine, direction);
       }));
       // Never replace source.textContent: native cell editing must receive the original LaTeX.
       source.classList.add('fln-math-source'); source.parentNode.appendChild(preview);
@@ -1008,6 +1015,15 @@ module.exports = class Fehlerfarben extends Plugin {
     if (changed && this.mathAvailable) finishRenderMath().then(schedule).catch(() => {});
   }
 
+  async changeImage(file, prop, oldLine, newLine, direction) {
+    let before, after;
+    await this.app.fileManager.processFrontMatter(file, data => {
+      before = data[prop];
+      after = data[prop] = moveImageLine(String(before || ''), oldLine, newLine, direction);
+    });
+    this.recordUndo({ type: 'image', path: file.path, prop, before, after });
+    this.scheduleRefresh?.();
+  }
   async pasteEntry(event) {
     const editor = event.target?.closest?.('textarea, [contenteditable="true"]');
     if (!editor) return;
@@ -1260,10 +1276,7 @@ module.exports = class Fehlerfarben extends Plugin {
           const { own, values } = this.splitFilters(data, view.name);
           if (!values.Fach.includes(name)) continue;
           values.Fach = values.Fach.filter(value => value !== name);
-          for (const [key, selected] of Object.entries(values)) {
-            if (selected.length) own.push(`note.${key}.containsAny(${selected.map(value => JSON.stringify(value)).join(', ')})`);
-          }
-          if (own.length) view.filters = { and: own }; else delete view.filters;
+          this.writeQuickFilters(view, own, values);
         }
       }
       next = this.hiddenFromFilters(data.filters);
@@ -1308,6 +1321,13 @@ module.exports = class Fehlerfarben extends Plugin {
     }
     return { view, own, values };
   }
+  writeQuickFilters(view, own, values) {
+    const list = [...own];
+    for (const key of Object.keys(QUICK_FILTERS)) {
+      if (values[key].length) list.push(`note.${key}.containsAny(${values[key].map(value => JSON.stringify(value)).join(', ')})`);
+    }
+    if (list.length) view.filters = { and: list }; else delete view.filters;
+  }
   async readQuickFilters() {
     const file = this.baseFile();
     if (!file) return { Fach: [], Klausur: [] };
@@ -1331,22 +1351,18 @@ module.exports = class Fehlerfarben extends Plugin {
     let before = null, result = null;
     try {
       await this.app.vault.process(file, text => {
-        before = text;
         const data = parseYaml(text);
         const { view, own, values } = this.splitFilters(data, name);
         if (!view) throw new Error('Keine Ansicht gefunden.');
+        before = { view: view.name, values };
         const set = key === null ? new Set() : new Set(values[key]);
         if (key !== null) { if (on) set.add(value); else set.delete(value); }
         const next = key === null ? { Fach: [], Klausur: [] } : { ...values, [key]: [...set] };
-        const list = [...own];
-        for (const k of Object.keys(QUICK_FILTERS)) {
-          if (next[k].length) list.push(`note.${k}.containsAny(${next[k].map(v => JSON.stringify(v)).join(', ')})`);
-        }
-        if (list.length) view.filters = { and: list }; else delete view.filters;
+        this.writeQuickFilters(view, own, next);
         result = next;
         return stringifyYaml(data);
       });
-      if (before !== null) this.recordUndo({ type: 'file', path: file.path, content: before });
+      this.recordUndo({ type: 'filter', path: file.path, ...before });
       this.refreshQuickFilterLabel(result);
     } catch (e) { new Notice(`Filter konnte nicht gesetzt werden: ${e.message}`); }
   }
@@ -1550,10 +1566,29 @@ module.exports = class Fehlerfarben extends Plugin {
       } else if (action.type === 'option') {
         await this.setOptionRemoved(action.key, action.value, false);
         new Notice(`„${action.value}“ wieder in der Auswahl.`);
-      } else if (action.type === 'file') {
+      } else if (action.type === 'image') {
+        // Only this property is touched, so later edits elsewhere in the note survive.
         const file = this.app.vault.getAbstractFileByPath(action.path);
-        if (file instanceof TFile) { await this.app.vault.modify(file, action.content); this.refreshQuickFilterLabel(); }
-        new Notice(action.message || 'Filter zurückgesetzt.');
+        if (!(file instanceof TFile)) throw new Error('Der Eintrag wurde nicht gefunden.');
+        await this.app.fileManager.processFrontMatter(file, data => {
+          if (data[action.prop] !== action.after) throw new Error('Der Text wurde inzwischen geändert.');
+          data[action.prop] = action.before;
+        });
+        new Notice('Bildänderung zurückgenommen.');
+      } else if (action.type === 'filter') {
+        // Only the quick filters are touched, so later sorting or column changes survive.
+        const file = this.app.vault.getAbstractFileByPath(action.path);
+        if (!(file instanceof TFile)) throw new Error('Fehlerliste.base wurde nicht gefunden.');
+        const values = { ...action.values, Fach: action.values.Fach.filter(name => !this.hiddenSubjects.has(name)) };
+        await this.app.vault.process(file, text => {
+          const data = parseYaml(text);
+          const { view, own } = this.splitFilters(data, action.view);
+          if (!view || view.name !== action.view) throw new Error('Die Ansicht wurde nicht gefunden.');
+          this.writeQuickFilters(view, own, values);
+          return stringifyYaml(data);
+        });
+        this.refreshQuickFilterLabel(this.viewName() === action.view ? values : undefined);
+        new Notice('Filter zurückgesetzt.');
       } else if (action.type === 'widths') {
         const state = this.limitedTables.get(action.table);
         if (!state) return;
