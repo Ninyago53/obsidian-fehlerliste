@@ -67,3 +67,19 @@ test('a failed settings save does not report the created entry as failed',async(
   assert.equal(created.path,'Fehlerliste-Notion/Einträge/2026-10-24 – Fehler.md');assert(files.has(created.path));
   assert.equal(p.undoStack.length,1);assert(notices.some(n=>/Eintrag ist gespeichert/.test(n)));
 });
+const entry=fach=>({Fehlerbeschreibung:'x',Fach:[fach],Klausur:['NEIN'],'Wo Fehler':'',Status:['mid'],Datum:'2026-10-24'});
+test('a new entry adds its subject to an active subject filter; one undo reverts both',async()=>{
+  const base=JSON.stringify({views:[{name:'Liste',filters:{and:['eigener','note.Fach.containsAny("Chemie")']}}]});
+  const {p,files}=fx({base});const filters=()=>JSON.parse(files.get(BASE).content).views[0].filters.and;
+  const created=await p.createEntry(entry('Physik'));
+  assert.deepEqual(filters(),['eigener','note.Fach.containsAny("Chemie", "Physik")']);
+  assert.equal(p.undoStack.length,1);await p.undoLast();
+  assert(!files.has(created.path));assert.equal(files.get(BASE).content,base);assert.equal(p.undoStack.length,0);
+});
+test('a new entry leaves the table alone without a subject filter or when already ticked',async()=>{
+  for(const filters of [undefined,{and:['note.Klausur.containsAny("NEIN")']},{and:['note.Fach.containsAny("Physik")']}]){
+    const base=JSON.stringify({views:[{name:'Liste',filters}]});const {p,files}=fx({base});
+    await p.createEntry(entry('Physik'));assert.equal(files.get(BASE).content,base);
+    await p.undoLast();assert.equal(files.get(BASE).content,base);
+  }
+});

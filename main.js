@@ -901,7 +901,8 @@ module.exports = class Fehlerfarben extends Plugin {
     let path = `${stem}.md`, n = 2;
     while (vault.getAbstractFileByPath(path)) path = `${stem} ${n++}.md`;
     const created = await vault.create(normalizePath(path), `---\n${JSON.stringify(data, null, 2)}\n---\n## Erklärung / richtiger Lösungsweg\n\n`);
-    this.recordUndo({ type: 'create', path: created.path });
+    const undo = { type: 'create', path: created.path };
+    this.recordUndo(undo);
     const subject = data.Fach[0];
     this.settings.lastUsedSubject = subject;
     this.settings.lastEntryDefaults = { Fach: subject, Klausur: data.Klausur[0], 'Wo Fehler': data['Wo Fehler'], Status: data.Status[0] };
@@ -910,6 +911,9 @@ module.exports = class Fehlerfarben extends Plugin {
       await this.setSubjectRemoved(subject, false);
       this.subjectColor(subject);
     } catch (_) { new Notice('Der Eintrag ist gespeichert, aber die Plugin-Einstellungen konnten nicht gespeichert werden.'); }
+    // An active subject filter would hide the new entry. Without one, every subject is already visible.
+    const selected = (await this.readQuickFilters()).Fach;
+    if (selected.length && !selected.includes(subject) && await this.setQuickFilter('Fach', subject, true, false)) undo.filterSubject = subject;
     return created;
   }
 
@@ -1344,7 +1348,7 @@ module.exports = class Fehlerfarben extends Plugin {
       button.classList.toggle('is-active', count > 0);
     }
   }
-  async setQuickFilter(key, value, on) {
+  async setQuickFilter(key, value, on, undoable = true) {
     const file = this.baseFile();
     if (!file) return new Notice('Fehlerliste.base wurde nicht gefunden.');
     const name = this.viewName();
@@ -1362,8 +1366,9 @@ module.exports = class Fehlerfarben extends Plugin {
         result = next;
         return stringifyYaml(data);
       });
-      this.recordUndo({ type: 'filter', path: file.path, ...before });
+      if (undoable) this.recordUndo({ type: 'filter', path: file.path, ...before });
       this.refreshQuickFilterLabel(result);
+      return true;
     } catch (e) { new Notice(`Filter konnte nicht gesetzt werden: ${e.message}`); }
   }
   async openQuestions() {
@@ -1563,6 +1568,8 @@ module.exports = class Fehlerfarben extends Plugin {
       } else if (action.type === 'create') {
         const file = this.app.vault.getAbstractFileByPath(action.path);
         if (file) { await this.app.fileManager.trashFile(file); new Notice('Neuer Eintrag zurückgenommen.'); }
+        // Also untick the subject that was ticked only for this entry.
+        if (action.filterSubject) await this.setQuickFilter('Fach', action.filterSubject, false, false);
       } else if (action.type === 'option') {
         await this.setOptionRemoved(action.key, action.value, false);
         new Notice(`„${action.value}“ wieder in der Auswahl.`);

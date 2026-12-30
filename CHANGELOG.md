@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.6.4
+
+- Ist der Schnellfilter auf bestimmte Fächer eingestellt, wird das Fach eines neu eingetragenen Fehlers dort automatisch ergänzt. Ohne Fachfilter bleibt der Schnellfilter unverändert.
+
 ## 1.6.3
 
 - ⌘Z nimmt nach einer Bild- oder Filteränderung nur diese Änderung zurück. Später geschriebener Text und spätere Tabellenänderungen bleiben erhalten.
