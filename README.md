@@ -36,11 +36,21 @@ Dein Vault/
 
 **Ohne Assistent** kannst du den Ordner `starter/Fehlerliste-Notion` aus dem Download in das Hauptverzeichnis eines neuen Vaults kopieren und darin den Unterordner `Einträge` anlegen. Öffne anschließend die Datei `Fehlerliste.base`.
 
-**Für Updates** deaktiviere das Plugin kurz, ersetze nur die drei oben genannten Dateien und aktiviere es erneut. So bleiben deine Einstellungen in `data.json` und deine Einträge erhalten.
+## Du hast schon eine ältere Fehlerliste?
+
+Deine Einträge bleiben erhalten, du tauschst nur das Plugin aus:
+
+1. Obsidian beenden und den Vault-Ordner zur Sicherheit kopieren.
+2. [Fehlerliste-Plugin.zip](https://github.com/Ninyago53/obsidian-fehlerliste/releases/latest/download/Fehlerliste-Plugin.zip) herunterladen und entpacken.
+3. In `.obsidian/plugins/fehlerliste-notion-farben` die Dateien `main.js`, `manifest.json` und `styles.css` ersetzen. **`data.json` nicht löschen**, darin stehen deine Farben und Einstellungen.
+4. Obsidian wieder öffnen.
+
+Ausführlich, auch für Einträge aus einem anderen Vault: [Ältere Fehlerliste aktualisieren](docs/INSTALLATION.md#c-ältere-fehlerliste-aktualisieren).
 
 ## Schreiben und Bearbeiten
 
 - **Python-Code** fügt einen Codeblock ein. Darin zeigt etwa `y0 = 0 # y0 = [0]` den Fehler und die Lösung nebeneinander mit einem fetten Pfeil.
+- Ein Klick auf eine Beschreibung öffnet sie an der angeklickten Stelle zum Bearbeiten.
 - **⌘ + Enter** oder **Strg + Enter** fügt beim Bearbeiten einer bestehenden Beschreibung eine neue Zeile ein. **⌘ + B** oder **Strg + B** markiert die Auswahl fett.
 - Bilder kannst du direkt einfügen. Für eine Tabelle kopierst du mindestens zwei Zeilen mit Tabulatoren zwischen den Spalten.
 - **Fragen** öffnet eine eigene Notiz. **Fächer** bietet Farbauswahl und dauerhaftes Ausblenden.
