@@ -1,5 +1,14 @@
 # Änderungen
 
+## 1.7.1
+
+Flüssigeres Bearbeiten von Texten:
+
+- Ein Klick genügt, um eine Beschreibung oder Fundstelle zu bearbeiten, mit und ohne Formeln.
+- Der Cursor steht dort, wo du hinklickst, auch in Texten mit Formeln, Aufzählungen, Code und Bildern.
+- Beim Öffnen und Verlassen gleiten die Zeilen darunter an ihren Platz. Die angeklickte Zelle bleibt möglichst unter dem Mauszeiger.
+- Der Rahmen um das bearbeitete Feld ist wieder vollständig zu sehen, und beim Tippen bleibt Abstand zum unteren Rand.
+
 ## 1.7.0
 
 Flüssigere Tabelle:

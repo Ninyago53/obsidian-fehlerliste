@@ -126,6 +126,53 @@ function appendFormattedPart(parent, part) {
     catch (_) { parent.appendChild(doc.createTextNode(part.original)); }
   }
 }
+// Finds the place in the original text that belongs to a position in its formatted preview.
+function sourceOffset(preview, text, node, offset) {
+  if (node.nodeType === 1) {
+    const child = node.childNodes[offset];
+    if (child) { node = child; offset = 0; }
+    else { while (node.lastChild) node = node.lastChild; offset = node.nodeValue?.length || 0; }
+  }
+  const formulas = [];
+  let at = 0;
+  for (const part of mathParts(text)) {
+    const length = (part.original ?? part.text).length;
+    if ('math' in part) formulas.push([at, at + length]);
+    at += length;
+  }
+  let position = 0;
+  const visit = current => {
+    const hit = current === node || (current.nodeType === 1 && current.contains(node));
+    if (current.nodeType === 3) {
+      // The preview shows arrows for => and leaves out markers; the rest is the original text.
+      const plain = value => value.replace(/⇒/g, '=>');
+      let start = text.indexOf(plain(current.nodeValue), position), convert = plain;
+      if (start < 0) { convert = value => value; start = text.indexOf(current.nodeValue, position); }
+      if (start < 0) return hit ? position : null;
+      if (hit) return start + convert(current.nodeValue.slice(0, offset)).length;
+      position = start + convert(current.nodeValue).length;
+      return null;
+    }
+    const name = current.nodeName.toLowerCase();
+    if (name === 'mjx-container') {
+      const formula = formulas.find(([start]) => start >= position);
+      if (formula) position = formula[1];
+      return hit ? position : null;
+    }
+    if (current.classList?.contains('fln-image')) {
+      const start = text.indexOf('![[', position), end = text.indexOf(']]', start);
+      if (start >= 0 && end >= 0) position = end + 2;
+      return hit ? position : null;
+    }
+    if (current.classList?.contains('fln-line-marker')) return hit ? position : null;
+    for (const child of current.childNodes) {
+      const found = visit(child);
+      if (found !== null) return found;
+    }
+    return hit ? position : null;
+  };
+  return visit(preview) ?? text.length;
+}
 let prism;
 function formattedLines(text) {
   const result = [];
@@ -591,9 +638,6 @@ module.exports = class Fehlerfarben extends Plugin {
     this.mathPreviews = new Map();
     this.limitedTables = new Map();
     this.undoStack = [];
-    this.mathEditRequests = new WeakSet();
-    this.mathEditTimers = new Set();
-    this.register(() => { for (const timer of this.mathEditTimers) clearTimeout(timer); });
     const process = () => {
       this.updateFreeTextMode();
       const tables = this.openTables();
@@ -827,38 +871,40 @@ module.exports = class Fehlerfarben extends Plugin {
     this.registerDomEvent(document, 'scroll', () => this.hideRowTrash(), true);
     this.registerDomEvent(document.documentElement, 'mouseleave', () => this.hideRowTrash());
     this.registerDomEvent(document, 'focusin', () => { this.updateFreeTextMode(); schedule(); });
-    this.registerDomEvent(document, 'focusout', nextFrame);
+    this.registerDomEvent(document, 'focusout', event => {
+      const cell = event.target?.closest?.('.fln-base .bases-td');
+      if (cell) { this.leftCell = cell; this.glideUntil = performance.now() + 250; }
+      nextFrame();
+    });
     this.registerDomEvent(document, 'input', () => { this.updateFreeTextMode(); schedule(); });
+    // One click opens a text cell and puts the cursor where you clicked, with or without formulas.
+    let pressed = null, opening = null;
     this.registerDomEvent(document, 'pointerdown', event => {
-      if (event.target?.closest?.('.fln-image-controls')) return;
-      const cell = event.target?.closest?.('.fln-base .bases-td');
-      if (cell && this.mathPreviews.has(cell) && event.button === 0) {
-        this.mathEditRequests.add(cell);
-        this.clearMathPreview(cell);
-        // Removing an image under the pointer can prevent the subsequent click.
-        const timer = setTimeout(() => {
-          this.mathEditTimers.delete(timer);
-          if (!this.mathEditRequests.has(cell)) return;
-          this.mathEditRequests.delete(cell);
-          this.focusMathEditor(cell);
-          schedule();
-        }, 0);
-        this.mathEditTimers.add(timer);
-      }
+      pressed = null;
+      const target = event.target;
+      this.pressedRow = target?.closest?.('.fln-base .bases-tbody .bases-tr');
+      this.pressedUntil = Infinity;
+      if (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
+      const cell = target?.closest?.('.fln-base .bases-tbody .bases-td');
+      if (!cell || !TEXT_PROPERTIES.has(cell.getAttribute('data-property')?.replace(/^note\./, ''))) return;
+      if (target.closest('.fln-image-controls') || this.editedElement(cell)) return;
+      // Remember the place now: leaving another cell can move the rows before the button is released.
+      pressed = { cell, x: event.clientX, y: event.clientY, offset: this.clickedOffset(cell, event.clientX, event.clientY) };
     }, true);
+    for (const type of ['pointerup', 'pointercancel']) {
+      this.registerDomEvent(document, type, () => { this.pressedUntil = performance.now() + 400; }, true);
+    }
     this.registerDomEvent(document, 'click', event => {
-      if (event.target?.closest?.('.fln-image-controls')) return;
-      const cell = event.target?.closest?.('.fln-base .bases-td');
-      if (!cell || !this.mathEditRequests.has(cell)) return;
-      this.mathEditRequests.delete(cell);
-      // Obsidian first updates its table selection; then explicitly reopen the native editor.
-      const timer = setTimeout(() => {
-        this.mathEditTimers.delete(timer);
-        this.focusMathEditor(cell);
-        schedule();
-      }, 0);
-      this.mathEditTimers.add(timer);
+      const press = pressed;
+      pressed = null;
+      // Dragging selects cells, as usual in Bases.
+      if (!press || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) return;
+      opening = press.cell;
+      // Obsidian first updates its table selection; then open the native editor.
+      clearTimeout(this.openTimer);
+      this.openTimer = setTimeout(() => { opening = null; this.focusMathEditor(press.cell, press.offset); }, 0);
     }, true);
+    this.register(() => clearTimeout(this.openTimer));
     this.registerDomEvent(document, 'click', event => {
       if (event.target?.closest?.('input, textarea, button, [contenteditable="true"], .multi-select-pill, .fln-image-controls')) return;
       const row = event.target?.closest?.('.fln-base .bases-tbody .bases-tr');
@@ -867,7 +913,7 @@ module.exports = class Fehlerfarben extends Plugin {
         const rect = el.getBoundingClientRect();
         return event.clientX >= rect.left && event.clientX < rect.right;
       });
-      if (!cell) return;
+      if (!cell || cell === opening) return;
       const property = cell.getAttribute('data-property')?.replace(/^note\./, '');
       if (TEXT_PROPERTIES.has(property)) {
         this.focusMathEditor(cell);
@@ -975,22 +1021,57 @@ module.exports = class Fehlerfarben extends Plugin {
       ['fehlerbeschreibung', 'wo fehler'].includes(rowKey);
     document.body.classList.toggle('fln-text-edit', Boolean(tableText || propertyText));
   }
-  focusMathEditor(cell) {
+  textEditor(cell) {
+    return cell.querySelector('.bases-metadata-value .metadata-input-longtext[contenteditable="true"], .bases-metadata-value [contenteditable="true"], .bases-metadata-value textarea, .bases-metadata-value input');
+  }
+  // The text field in use, optionally only if it belongs to this cell.
+  editedElement(cell) {
+    const active = document.activeElement;
+    if (!active?.closest?.('.fln-base .bases-td') || active.closest('.fln-image') || (cell && !cell.contains(active))) return null;
+    return active;
+  }
+  clickedOffset(cell, x, y) {
+    const doc = cell.ownerDocument;
+    const cached = this.mathPreviews.get(cell);
+    const editor = this.textEditor(cell);
+    // The preview lets clicks through; make it answer for this one question.
+    cached?.preview.classList.add('fln-hit-test');
+    const hit = doc.caretRangeFromPoint?.(x, y);
+    cached?.preview.classList.remove('fln-hit-test');
+    if (!hit) return null;
+    if (cached) return cached.preview.contains(hit.startContainer) ? sourceOffset(cached.preview, cached.text, hit.startContainer, hit.startOffset) : null;
+    if (!editor?.isContentEditable || !editor.contains(hit.startContainer)) return null;
+    const range = doc.createRange();
+    range.selectNodeContents(editor); range.setEnd(hit.startContainer, hit.startOffset);
+    return range.toString().length;
+  }
+  focusMathEditor(cell, offset = null) {
     if (!cell.isConnected) return;
+    const hadPreview = this.mathPreviews.has(cell);
+    this.glideUntil = performance.now() + 250;
     this.clearMathPreview(cell);
-    const editor = cell.querySelector('.bases-metadata-value .metadata-input-longtext[contenteditable="true"], .bases-metadata-value [contenteditable="true"], .bases-metadata-value textarea, .bases-metadata-value input');
+    const editor = this.textEditor(cell);
     if (!editor) return;
     editor.focus({ preventScroll: true });
     if (editor.isContentEditable) {
       const doc = editor.ownerDocument;
       const range = doc.createRange();
       range.selectNodeContents(editor); range.collapse(false);
+      if (offset !== null) {
+        const nodes = doc.createTreeWalker(editor, 4);
+        for (let node, rest = offset; (node = nodes.nextNode()); rest -= node.length) {
+          if (rest > node.length) continue;
+          range.setStart(node, rest); range.collapse(true);
+          break;
+        }
+      }
       const selection = doc.getSelection();
       selection?.removeAllRanges(); selection?.addRange(range);
     } else if (typeof editor.setSelectionRange === 'function') {
-      const length = editor.value.length;
-      editor.setSelectionRange(length, length);
+      const position = offset ?? editor.value.length;
+      editor.setSelectionRange(position, position);
     }
+    if (hadPreview && !reducedMotion()) editor.animate([{ opacity: .35 }, { opacity: 1 }], { duration: 120, easing: 'ease-out' });
     this.updateFreeTextMode();
   }
   clearMathPreview(cell) {
@@ -1026,7 +1107,7 @@ module.exports = class Fehlerfarben extends Plugin {
     for (const cell of base.querySelectorAll('.bases-td[data-property]')) {
       const prop = cell.getAttribute('data-property')?.replace(/^note\./, '');
       if (!TEXT_PROPERTIES.has(prop) || cell.closest('.bases-thead')) continue;
-      if ((cell.contains(document.activeElement) && !document.activeElement.closest('.fln-image')) || this.mathEditRequests.has(cell)) {
+      if (cell.contains(document.activeElement) && !document.activeElement.closest('.fln-image')) {
         this.clearMathPreview(cell); continue;
       }
       const source = cell.querySelector('.bases-metadata-value') || cell.querySelector('.bases-rendered-value');
@@ -1055,6 +1136,10 @@ module.exports = class Fehlerfarben extends Plugin {
       // Never replace source.textContent: native cell editing must receive the original LaTeX.
       source.classList.add('fln-math-source'); source.parentNode.appendChild(preview);
       this.mathPreviews.set(cell, { source, preview, text }); changed ||= hasMath;
+      if (cell === this.leftCell) {
+        this.leftCell = null;
+        if (performance.now() < this.glideUntil && !reducedMotion()) preview.animate([{ opacity: .35 }, { opacity: 1 }], { duration: 140, easing: 'ease-out' });
+      }
     }
     if (changed) finishRenderMath().catch(() => {});
   }
@@ -1692,7 +1777,7 @@ module.exports = class Fehlerfarben extends Plugin {
       }
       // A restored position needs the real heights of everything above it.
       if (pendingScroll?.top > 0) state.filled = true;
-      const result = state.original.apply(table, args);
+      const result = this.withRowsInPlace(table, () => state.original.apply(table, args));
       const nativeHeight = parseFloat(table.containerEl.style.height) || 0;
       this.fitEntryRows(table);
       if (before) this.settleRows(table, state, before, scrollTop, state.layoutData !== table.data);
@@ -1766,6 +1851,21 @@ module.exports = class Fehlerfarben extends Plugin {
     this.limitedTables.set(table, state);
     table.updateVirtualDisplay();
     state.saved = new Map(state.intended);
+  }
+  // Bases takes rows it considers out of view off the page, even while one is being clicked or edited.
+  withRowsInPlace(table, redraw) {
+    const rows = table.rows.filter(row => row.el.flnKept);
+    const bodies = (table.groups || []).map(group => group.tbodyEl);
+    for (const row of rows) row.el.detach = () => {};
+    for (const body of bodies) body.setChildrenInPlace = children => {
+      for (const child of [...body.children]) if (!child.flnKept && !children.includes(child)) child.remove();
+      for (const child of children) if (child.parentNode !== body) body.appendChild(child);
+    };
+    try { return redraw(); }
+    finally {
+      for (const row of rows) delete row.el.detach;
+      for (const body of bodies) delete body.setChildrenInPlace;
+    }
   }
   keptRow(state, file) {
     const row = state.pool?.get(file);
@@ -1903,36 +2003,47 @@ module.exports = class Fehlerfarben extends Plugin {
     const from = table.scrollEl.scrollTop - margin, to = from + table.scrollEl.clientHeight + 2 * margin;
     for (const group of state.rowGeometry || []) for (const { top, height, row } of group) {
       const y = group.offset + top;
-      if (row && y < to && y + height > from) result.set(row.entry.file, { row, y });
+      if (row && y < to && y + height > from) result.set(row.entry.file, { row, y, height });
     }
     return result;
   }
-  // After new data: keep the entries you are looking at in place and let the others glide.
-  settleRows(table, state, before, scrollTop, animate = true) {
+  // Keep the entries you are looking at in place and let the others glide to their new positions.
+  settleRows(table, state, before, scrollTop, reordered = true) {
     const { scrollEl } = table;
-    if (animate) this.hideRowTrash();
-    let scroll = scrollTop;
-    if (scrollTop > 0 && !this.releaseDeletionScroll) {
-      const position = new Map();
-      for (const group of state.rowGeometry) for (const { top, row } of group) if (row) position.set(row.entry.file, group.offset + top);
-      const first = [...before.keys()][0];
-      const shifts = [...before].filter(([file]) => position.has(file)).map(([file, { y }]) => Math.round(position.get(file) - y));
-      // Follow the first visible row, or the second if the first one itself was moved elsewhere.
-      const shift = shifts.length > 1 && Math.abs(shifts[1]) < Math.abs(shifts[0]) ? shifts[1] : shifts[0] || 0;
-      // A new sort order moves every row differently; then the scroll position simply stays.
-      if (animate ? shifts.filter(value => value === shift).length * 2 >= before.size : position.has(first)) scroll = scrollTop + (animate ? shift : shifts[0]);
+    if (reordered) this.hideRowTrash();
+    const position = new Map();
+    for (const group of state.rowGeometry) for (const { top, row } of group) if (row) position.set(row.entry.file, group.offset + top);
+    const moved = [...before].filter(([file]) => position.has(file)).map(([file, { row, y }]) => ({ file, row, by: Math.round(position.get(file) - y) }));
+    let shift = 0;
+    if (!this.releaseDeletionScroll) {
+      // The entry being edited or clicked must not slip away under the pointer.
+      const held = this.editedElement()?.closest('.bases-tr') || (performance.now() < this.pressedUntil ? this.pressedRow : null);
+      const anchor = held && moved.find(({ row }) => row.el === held);
+      if (anchor && Math.abs(anchor.by) <= scrollEl.clientHeight / 2) shift = anchor.by;
+      else if (scrollTop > 0 && moved.length) {
+        const [first, second = first] = moved;
+        if (!reordered) shift = first.file === before.keys().next().value ? first.by : 0;
+        else {
+          // Follow the first visible row, or the second if the first one itself was moved elsewhere.
+          const by = Math.abs(second.by) < Math.abs(first.by) ? second.by : first.by;
+          // A new sort order moves every row differently; then the scroll position simply stays.
+          if (moved.filter(item => item.by === by).length * 2 >= before.size) shift = by;
+        }
+      }
     }
-    if (scrollEl.scrollTop !== scroll) scrollEl.scrollTop = Math.max(0, scroll);
-    if (!animate || reducedMotion()) return;
+    const scroll = Math.max(0, scrollTop + shift);
+    if (scrollEl.scrollTop !== scroll) scrollEl.scrollTop = scroll;
+    if (!(reordered || performance.now() < this.glideUntil) || reducedMotion()) return;
     const delta = scrollEl.scrollTop - scrollTop;
-    for (const [file, { row, y }] of this.visibleRows(table, state)) {
-      if (row.el.contains(document.activeElement)) continue;
+    const options = { duration: 180, easing: 'cubic-bezier(.2, 0, 0, 1)' };
+    for (const [file, { row, y, height }] of this.visibleRows(table, state)) {
       const old = before.get(file);
       const move = old ? old.y - y + delta : 0;
-      const options = { duration: 180, easing: 'cubic-bezier(.2, 0, 0, 1)' };
-      if (!old) row.el.animate([{ opacity: 0 }, { opacity: 1 }], options);
-      else if (Math.abs(move) > 1) row.el.animate([{ transform: `translateY(${move}px)` }, { transform: 'none' }], options);
-      if (file.path === this.newEntryPath) {
+      if (!old && reordered) row.el.animate([{ opacity: 0 }, { opacity: 1 }], options);
+      // Added up, so that a second change during the movement continues it instead of jumping.
+      else if (Math.abs(move) > 1) row.el.animate([{ transform: `translateY(${move}px)` }, { transform: 'translateY(0)' }], { ...options, composite: 'add' });
+      if (old && Math.abs(old.height - height) > 1) row.el.animate([{ height: `${old.height}px` }, { height: `${height}px` }], options);
+      if (reordered && file.path === this.newEntryPath) {
         this.newEntryPath = null;
         row.el.classList.add('fln-new-entry');
         row.el.addEventListener('animationend', event => { if (event.animationName === 'fln-new-entry') row.el.classList.remove('fln-new-entry'); });

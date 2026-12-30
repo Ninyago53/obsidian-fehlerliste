@@ -98,6 +98,22 @@ test('asterisks between operands stay visible while bold text is still recognise
   assert.equal(show('Fehler*liste* und 2*3*4 *fett*'),'Fehler<liste> und 2*3*4 <fett>');
 });
 
+test('a click in the preview finds the same place in the original text',()=>{
+  const {context}=fixture();
+  const text=value=>({nodeType:3,nodeName:'#text',nodeValue:value,childNodes:[]});
+  const el=(name,cls,...childNodes)=>({nodeType:1,nodeName:name,childNodes,get lastChild(){return childNodes.at(-1)},classList:{contains:c=>c===cls},contains(n){return this===n||childNodes.some(c=>c===n||(c.contains&&c.contains(n)))}});
+  const source='Es gilt $$x^2$$ also\n--dann *fett* => Ende\n![[b.png|320]]\nSchluss also';
+  const [start,also,then,bold,end,last]=['Es gilt ',' also','dann ','fett',' ⇒ Ende','Schluss also'].map(text);
+  const formula=el('MJX-CONTAINER',''),image=el('DIV','fln-image',el('IMG',''));
+  const preview=el('DIV','',el('DIV','',start,formula,also),el('DIV','',el('SPAN','fln-line-marker',text('•')),then,el('STRONG','',bold),end),image,el('DIV','',last));
+  const at=(node,offset)=>{Object.assign(context,{preview,source,node,offset});return source.slice(0,vm.runInContext('sourceOffset(preview,source,node,offset)',context));};
+  assert.equal(at(start,3),'Es ');
+  assert.equal(at(formula,0),'Es gilt $$x^2$$');
+  assert.equal(at(also,1),'Es gilt $$x^2$$ ');
+  assert(at(then,2).endsWith('\n--da'));assert(at(bold,1).endsWith('*f'));assert(at(end,3).endsWith('* => '));
+  assert(at(image,0).endsWith('|320]]'));assert(at(last,8).endsWith('\nSchluss '));
+});
+
 test('public desktop manifest, version files and plugin syntax are consistent',()=>{
   const manifest=require('../manifest.json'), pkg=require('../package.json'),versions=require('../versions.json');
   assert.equal(manifest.version,pkg.version);assert.equal(versions[manifest.version],manifest.minAppVersion);

@@ -12,7 +12,7 @@ function fx({entries=[],base='',failSave=false}={}){
     metadataCache:{getFileCache:f=>({frontmatter:f.fm}),getFrontmatterPropertyValuesForKey:k=>k==='Fach'?['Allgemein','Physik','Chemie']:['mid','leicht']},
     workspace:{getLeavesOfType:()=>[]}};
   class Plugin{constructor(a){this.app=a;this.cl=[]}register(f){this.cl.push(f)}async saveData(d){if(p.fail)throw Error('disk');saves.push(JSON.parse(JSON.stringify(d)))}}
-  const ctx=vm.createContext({module:{exports:{}},require:()=>({Plugin,Modal:class{},TFile,Notice:class{constructor(m){notices.push(m)}},normalizePath:x=>x,parseYaml:JSON.parse,stringifyYaml:JSON.stringify}),setTimeout,clearTimeout,Date,console,document:{querySelectorAll:()=>[]},window:{matchMedia:()=>({matches:true})}});
+  const ctx=vm.createContext({module:{exports:{}},require:()=>({Plugin,Modal:class{},TFile,Notice:class{constructor(m){notices.push(m)}},normalizePath:x=>x,parseYaml:JSON.parse,stringifyYaml:JSON.stringify}),setTimeout,clearTimeout,Date,console,document:{querySelectorAll:()=>[]},performance,window:{matchMedia:()=>({matches:true})}});
   vm.runInContext(fs.readFileSync(MAIN,'utf8'),ctx);const p=new ctx.module.exports(app);
   p.settings={subjectColors:{Junk:['a','b','c'],Physik:['a','b','c']},removedSubjects:['Junk'],deletedSubjects:[],addedSubjects:[],removedOptions:{klausur:[],status:[]}};p.hiddenSubjects=new Set();p.undoStack=[];
   return {p,files,saves,notices,app};}
@@ -84,9 +84,10 @@ test('a new entry leaves the table alone without a subject filter or when alread
   }
 });
 // Five rows of 100 px, scrolled so that c and d are on screen.
-function scrolled(next,{animate=true,heights={}}={}){
+function scrolled(next,{animate=true,heights={},pressed}={}){
   const {p}=fx();const files=Object.fromEntries([...'abcdeN'].map(name=>[name,{path:name}]));
-  const place=names=>{let top=0;const rows=[...names].map(name=>{const height=heights[name]||100,item={top,height,row:{entry:{file:files[name]},el:{}}};top+=height;return item});rows.offset=0;return [rows]};
+  const els=Object.fromEntries([...'abcdeN'].map(name=>[name,{}]));if(pressed){p.pressedRow=els[pressed];p.pressedUntil=Infinity}
+  const place=names=>{let top=0;const rows=[...names].map(name=>{const height=heights[name]||100,item={top,height,row:{entry:{file:files[name]},el:els[name]}};top+=height;return item});rows.offset=0;return [rows]};
   const table={scrollEl:{scrollTop:200,clientHeight:200}},state={};
   const large=heights;heights={};state.rowGeometry=place('abcde');const before=p.visibleRows(table,state);
   heights=large;state.rowGeometry=place(next);p.settleRows(table,state,before,200,animate);return table.scrollEl.scrollTop;
@@ -98,6 +99,7 @@ test('the list keeps showing the same entries when others change',()=>{
   assert.equal(scrolled('abcNde'),200,'new entry between the visible ones');
   assert.equal(scrolled('abcde',{animate:false,heights:{a:150}}),250,'picture above finished loading');
   assert.equal(scrolled('abcde',{animate:false,heights:{c:180}}),200,'visible entry grows while typing');
+  assert.equal(scrolled('abcde',{animate:false,heights:{c:180},pressed:'d'}),280,'clicked entry stays under the pointer');
 });
 test('narrow windows lower the widest columns together and keep saved widths',()=>{
   const {p}=fx();const names=['note.Fehlerbeschreibung','note.Fach','note.Klausur','note.Datum'];
