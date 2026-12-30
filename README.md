@@ -51,6 +51,7 @@ Ausführlich, auch für Einträge aus einem anderen Vault: [Ältere Fehlerliste 
 
 - **Python-Code** fügt einen Codeblock ein. Darin zeigt etwa `y0 = 0 # y0 = [0]` den Fehler und die Lösung nebeneinander mit einem fetten Pfeil.
 - Ein Klick auf eine Beschreibung öffnet sie an der angeklickten Stelle zum Bearbeiten.
+- **⌘ + +** oder **Strg + +** öffnet in der Fehlerliste das Formular für einen neuen Fehler. Die Schrift vergrößerst du mit **⌘ + Umschalt + +** oder **Strg + Umschalt + +** und verkleinerst sie mit **⌘ + −** oder **Strg + −**.
 - **⌘ + Enter** oder **Strg + Enter** fügt beim Bearbeiten einer bestehenden Beschreibung eine neue Zeile ein. **⌘ + B** oder **Strg + B** markiert die Auswahl fett.
 - Bilder kannst du direkt einfügen. Für eine Tabelle kopierst du mindestens zwei Zeilen mit Tabulatoren zwischen den Spalten.
 - **Fragen** öffnet eine eigene Notiz. **Fächer** bietet Farbauswahl und dauerhaftes Ausblenden.

@@ -134,7 +134,7 @@ Fehlt eine Eigenschaft, bleibt die Spalte leer.
 ## Alltag
 
 - Den Tab **Fehlerliste** anheften, wenn du ihn immer griffbereit haben möchtest.
-- Mit **Neuer Fehler** eine Beschreibung eingeben. Fächer kannst du auswählen oder neu eintippen.
+- Mit **Neuer Fehler** oder **Cmd/Ctrl und +** eine Beschreibung eingeben. Fächer kannst du auswählen oder neu eintippen.
 - **Fächer** verwaltet verfügbare und entfernte Auswahlwerte. Entfernen und endgültiges Löschen eines Fachs löschen keine Fehlernotizen.
 - Über **Schnellfilter** eine Teilmenge zeigen. **PDF** exportiert die aktuelle Ansicht.
 - In Textfeldern werden `$$ ... $$` inline gesetzt. Zum Weiterschreiben die gewünschte Stelle anklicken und anschließend mit Enter bestätigen oder eine andere Zelle wählen.

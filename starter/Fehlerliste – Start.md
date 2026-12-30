@@ -11,7 +11,7 @@ Deine Fehler bleiben als Markdown-Dateien lokal in diesem Vault.
 4. Oben die Fehlerliste öffnen. **Neuer Fehler** legt den ersten Eintrag an.
 
 ## So benutzt du sie
-- **Neuer Fehler:** Beschreibung, Fach und Fundstelle eingeben. Datum ist vorausgefüllt.
+- **Neuer Fehler:** Beschreibung, Fach und Fundstelle eingeben. Datum ist vorausgefüllt. In der Fehlerliste geht es auch mit **Cmd/Ctrl und +**.
 - **Fächer:** Fächer hinzufügen, aus der Auswahl entfernen oder wiederherstellen.
 - **Schwere:** gravierend / mid / leicht. **Klausur:** JA / NEIN.
 - **Formeln:** z. B. `Es gilt $$\frac{1}{k^3}$$ für große k.` – die Formel steht im Satz.

@@ -114,6 +114,20 @@ test('a click in the preview finds the same place in the original text',()=>{
   assert(at(image,0).endsWith('|320]]'));assert(at(last,8).endsWith('\nSchluss '));
 });
 
+test('the plus key adds an entry, with Shift it enlarges the text',()=>{
+  const {context}=fixture();
+  const press=(key,code,shiftKey=false)=>{context.event={key,code,shiftKey};return vm.runInContext('[isNewEntryKey(event),zoomStep(event)].join()',context);};
+  assert.equal(press('+','BracketRight'),'true,10');
+  assert.equal(press('+','NumpadAdd'),'true,10');
+  assert.equal(press('=','Equal'),'true,10');
+  assert.equal(press('*','BracketRight',true),'false,10');
+  assert.equal(press('+','BracketRight',true),'false,10');
+  assert.equal(press('+','Equal',true),'false,10');
+  assert.equal(press('-','Slash'),'false,-10');
+  assert.equal(press('*','NumpadMultiply'),'false,0');
+  assert.equal(press('n','KeyN'),'false,0');
+});
+
 test('public desktop manifest, version files and plugin syntax are consistent',()=>{
   const manifest=require('../manifest.json'), pkg=require('../package.json'),versions=require('../versions.json');
   assert.equal(manifest.version,pkg.version);assert.equal(versions[manifest.version],manifest.minAppVersion);

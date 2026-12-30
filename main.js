@@ -12,14 +12,20 @@ const ROOT = 'Fehlerliste-Notion';
 const SETUP_FILES = {
   "Fehlerliste-Notion/Fehlerliste.base": "filters:\n  and:\n    - 'file.ext == \"md\"'\n    - 'file.inFolder(\"Fehlerliste-Notion/Einträge\")'\nproperties:\n  note.Fehlerbeschreibung:\n    displayName: Fehler (Beschreibung)\n  note.Fach:\n    displayName: Fach\n  note.Klausur:\n    displayName: Klausur\n  note.Wo Fehler:\n    displayName: Wo fehler\n  note.Status:\n    displayName: status\n  note.Datum:\n    displayName: Datum\nviews:\n  - type: table\n    name: Fehlerliste\n    order:\n      - note.Fehlerbeschreibung\n      - note.Fach\n      - note.Klausur\n      - note.Wo Fehler\n      - note.Status\n      - note.Datum\n    sort:\n      - property: note.Datum\n        direction: DESC\n    rowHeight: medium\n    columnSize:\n      note.Fehlerbeschreibung: 500\n      note.Fach: 170\n      note.Klausur: 100\n      note.Wo Fehler: 130\n      note.Status: 110\n      note.Datum: 120\n",
   "Fehlerliste-Notion/Vorlagen/Neuer Fehler.md": "---\nFehlerbeschreibung: \"\"\nFach: []\nKlausur:\n  - NEIN\nWo Fehler: \"\"\nStatus:\n  - mid\nDatum: \"{{date:YYYY-MM-DD}}\"\n---\n## Erklärung / richtiger Lösungsweg\n\n",
-  "Fehlerliste – Start.md": "# Fehlerliste\n\n[[Fehlerliste-Notion/Fehlerliste.base|→ Fehlerliste öffnen]]\n\nDeine Fehler bleiben als Markdown-Dateien lokal in diesem Vault.\n\n## Einmal aktivieren\n1. **Einstellungen → Externe Erweiterungen / Community plugins** öffnen.\n2. Community-Erweiterungen erlauben, sofern noch deaktiviert.\n3. **Fehlerliste** aktivieren.\n4. Oben die Fehlerliste öffnen. **Neuer Fehler** legt den ersten Eintrag an.\n\n## So benutzt du sie\n- **Neuer Fehler:** Beschreibung, Fach und Fundstelle eingeben. Datum ist vorausgefüllt.\n- **Fächer:** Fächer hinzufügen, aus der Auswahl entfernen oder wiederherstellen.\n- **Schwere:** gravierend / mid / leicht. **Klausur:** JA / NEIN.\n- **Formeln:** z. B. `Es gilt $$\\frac{1}{k^3}$$ für große k.` – die Formel steht im Satz.\n- Formel anklicken, um den ursprünglichen Text weiterzubearbeiten.\n- **Schnellfilter:** nach Fach und Klausur filtern.\n- **PDF:** die gefilterte Liste als PDF exportieren (Desktop).\n\nDie Beispiel-Fächer kannst du an deinen Studiengang anpassen. Es sind keine persönlichen Fehlereinträge enthalten.\n\n## Vorhandener Vault\nDu musst diesen Starter-Vault nicht verwenden: Installiere das Plugin in deinem eigenen Vault und führe über **Cmd/Ctrl+P → Fehlerliste: Fehlerliste einrichten** die Einrichtung aus. Bestehende Dateien werden nicht überschrieben.\n\n[Ausführliche Anleitung](https://github.com/Ninyago53/obsidian-fehlerliste/blob/main/docs/INSTALLATION.md)\n"
+  "Fehlerliste – Start.md": "# Fehlerliste\n\n[[Fehlerliste-Notion/Fehlerliste.base|→ Fehlerliste öffnen]]\n\nDeine Fehler bleiben als Markdown-Dateien lokal in diesem Vault.\n\n## Einmal aktivieren\n1. **Einstellungen → Externe Erweiterungen / Community plugins** öffnen.\n2. Community-Erweiterungen erlauben, sofern noch deaktiviert.\n3. **Fehlerliste** aktivieren.\n4. Oben die Fehlerliste öffnen. **Neuer Fehler** legt den ersten Eintrag an.\n\n## So benutzt du sie\n- **Neuer Fehler:** Beschreibung, Fach und Fundstelle eingeben. Datum ist vorausgefüllt. In der Fehlerliste geht es auch mit **Cmd/Ctrl und +**.\n- **Fächer:** Fächer hinzufügen, aus der Auswahl entfernen oder wiederherstellen.\n- **Schwere:** gravierend / mid / leicht. **Klausur:** JA / NEIN.\n- **Formeln:** z. B. `Es gilt $$\\frac{1}{k^3}$$ für große k.` – die Formel steht im Satz.\n- Formel anklicken, um den ursprünglichen Text weiterzubearbeiten.\n- **Schnellfilter:** nach Fach und Klausur filtern.\n- **PDF:** die gefilterte Liste als PDF exportieren (Desktop).\n\nDie Beispiel-Fächer kannst du an deinen Studiengang anpassen. Es sind keine persönlichen Fehlereinträge enthalten.\n\n## Vorhandener Vault\nDu musst diesen Starter-Vault nicht verwenden: Installiere das Plugin in deinem eigenen Vault und führe über **Cmd/Ctrl+P → Fehlerliste: Fehlerliste einrichten** die Einrichtung aus. Bestehende Dateien werden nicht überschrieben.\n\n[Ausführliche Anleitung](https://github.com/Ninyago53/obsidian-fehlerliste/blob/main/docs/INSTALLATION.md)\n"
 };
 const COLORS = {"Physik": ["hsl(272, 40%, 89%)", "hsl(272, 40%, 28%)", "hsl(272, 40%, 50%)"], "Informatik": ["hsl(6, 62%, 89%)", "hsl(6, 62%, 28%)", "hsl(6, 62%, 50%)"], "Allgemein": ["hsl(40, 5%, 89%)", "hsl(40, 5%, 28%)", "hsl(40, 5%, 50%)"], "Technische Mechanik": ["hsl(42, 60%, 89%)", "hsl(42, 60%, 28%)", "hsl(42, 60%, 50%)"], "Mathematik": ["hsl(210, 55%, 89%)", "hsl(210, 55%, 28%)", "hsl(210, 55%, 50%)"], "Elektrotechnik": ["hsl(145, 38%, 89%)", "hsl(145, 38%, 28%)", "hsl(145, 38%, 50%)"], "JA": ["hsl(5, 75%, 89%)", "hsl(5, 75%, 28%)", "hsl(5, 75%, 50%)"], "NEIN": ["hsl(145, 38%, 89%)", "hsl(145, 38%, 28%)", "hsl(145, 38%, 50%)"], "gravierend": ["hsl(5, 75%, 89%)", "hsl(5, 75%, 28%)", "hsl(5, 75%, 50%)"], "mid": ["hsl(42, 65%, 89%)", "hsl(42, 65%, 28%)", "hsl(42, 65%, 50%)"], "leicht": ["hsl(145, 38%, 89%)", "hsl(145, 38%, 28%)", "hsl(145, 38%, 50%)"]};
 const SUBJECTS = ["Physik", "Informatik", "Allgemein", "Technische Mechanik", "Mathematik", "Elektrotechnik"];
 function zoomStep(event) {
-  if (event.key === '+' || event.key === '=' || event.code === 'NumpadAdd') return 10;
+  // With Shift, the plus key of a German keyboard reports "*".
+  const shiftedPlus = event.shiftKey && event.key === '*' && event.code === 'BracketRight';
+  if (event.key === '+' || event.key === '=' || event.code === 'NumpadAdd' || shiftedPlus) return 10;
   if (event.key === '-' || event.code === 'NumpadSubtract') return -10;
   return 0;
+}
+// In the list, Cmd/Ctrl and the plus key add an entry; together with Shift they enlarge the text.
+function isNewEntryKey(event) {
+  return zoomStep(event) > 0 && !event.shiftKey;
 }
 function today() {
   const d = new Date();
@@ -672,7 +678,7 @@ module.exports = class Fehlerfarben extends Plugin {
         if (add('fln-filter', 'list-filter', 'Schnellfilter', 'Nach Fächern und Klausur filtern', (e, b) => this.openQuickFilter(e, b))) this.refreshQuickFilterLabel();
         add('fln-pdf', 'file-down', 'PDF', 'Als PDF exportieren (mit aktueller Sortierung und Filtern)', exportPdf);
         add('fln-manage', 'tags', 'Fächer', 'Fächer verwalten', manage);
-        add('fln-new mod-cta', 'plus', 'Neuer Fehler', 'Neuen Fehler eintragen', open);
+        add('fln-new mod-cta', 'plus', 'Neuer Fehler', 'Neuen Fehler eintragen (⌘/Strg und +)', open);
         const table = tables.find(table => base.contains(table.containerEl));
         if (table) { this.limitTableWidth(table); this.refitRows(table, this.limitedTables.get(table)); }
         else this.decorateCells(base);
@@ -785,9 +791,19 @@ module.exports = class Fehlerfarben extends Plugin {
     this.register(() => { for (const cleanup of questionViews.values()) cleanup(); });
     this.registerDomEvent(window, 'keydown', event => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing || !this.isListActive()) return;
-      if (document.querySelector('.modal-container')) return;
       const step = zoomStep(event);
       if (!step) return;
+      const create = isNewEntryKey(event);
+      if (document.querySelector('.modal-container')) {
+        // Holding or repeating the key must not enlarge all of Obsidian behind the open form.
+        if (create && document.querySelector('.modal-container .fln-form')) { event.preventDefault(); event.stopImmediatePropagation(); }
+        return;
+      }
+      if (create) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        if (!event.repeat) open();
+        return;
+      }
       const shell = this.app.workspace.activeLeaf?.view?.containerEl?.querySelector('.fln-shell') || document.querySelector('.fln-shell');
       if (!shell) return;
       event.preventDefault(); event.stopImmediatePropagation();

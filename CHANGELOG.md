@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.8.0
+
+- ⌘ + + oder Strg + + öffnet in der Fehlerliste das Formular für einen neuen Fehler.
+- Die Schrift vergrößerst du dort jetzt mit ⌘ + Umschalt + + oder Strg + Umschalt + +. Verkleinern bleibt bei ⌘ + − oder Strg + −.
+
 ## 1.7.1
 
 Flüssigeres Bearbeiten von Texten:
