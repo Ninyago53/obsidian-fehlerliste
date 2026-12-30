@@ -28,6 +28,9 @@ function today() {
 function paint(el, value, dot=false, customColor) {
   const c = customColor || COLORS[value];
   if (!c) return;
+  const key = `${c.join()}|${dot}`;
+  if (el.flnPaint === key && el.classList.contains('fln-pill')) return;
+  el.flnPaint = key;
   el.classList.add('fln-pill');
   el.classList.toggle('fln-dot', dot);
   el.style.setProperty('--fln-bg', c[0]);
@@ -43,6 +46,9 @@ const QUICK_FILTERS = { Fach: /^note\.Fach\.containsAny\((.*)\)$/, Klausur: /^no
 // Columns may be resized by hand, but together never wider than the visible table.
 const DESCRIPTION = 'note.Fehlerbeschreibung';
 const DESCRIPTION_MIN = 150;
+// Parts of the page this plugin decorates; everything else may change without any work here.
+const WATCHED = '.bases-view, .bases-embed, .bases-header, .suggestion-container';
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 function inlineMath(source) {
   // Keep the argument grouped so powers and nested fractions retain their scope.
   return source.replace(/\\boxed\s*(?=\{)/g, '').trim().replace(/\s*\r?\n\s*/g, ' ');
@@ -590,6 +596,8 @@ module.exports = class Fehlerfarben extends Plugin {
     this.register(() => { for (const timer of this.mathEditTimers) clearTimeout(timer); });
     const process = () => {
       this.updateFreeTextMode();
+      const tables = this.openTables();
+      for (const [table, state] of this.limitedTables) if (!tables.includes(table)) this.releaseTable(table, state);
       for (const base of document.querySelectorAll('.bases-view, .bases-embed')) {
         // Scope layout and toolbar to this database, using its unique description property.
         if (!base.querySelector('[data-property="note.Fehlerbeschreibung"], [data-property="Fehlerbeschreibung"]')) continue;
@@ -621,14 +629,9 @@ module.exports = class Fehlerfarben extends Plugin {
         add('fln-pdf', 'file-down', 'PDF', 'Als PDF exportieren (mit aktueller Sortierung und Filtern)', exportPdf);
         add('fln-manage', 'tags', 'Fächer', 'Fächer verwalten', manage);
         add('fln-new mod-cta', 'plus', 'Neuer Fehler', 'Neuen Fehler eintragen', open);
-        this.renderTextMath(base, schedule);
-        for (const table of this.openTables()) { this.limitTableWidth(table); this.fitEntryRows(table); }
-        for (const pill of base.querySelectorAll('.multi-select-pill')) {
-          const value = (pill.querySelector('.multi-select-pill-content')?.textContent || pill.textContent || '').trim();
-          const cell = pill.closest('[data-property]');
-          const prop = cell?.getAttribute('data-property')?.replace(/^note\./, '');
-          if (['Fach','Klausur','Status'].includes(prop)) paint(pill, value, prop !== 'Fach', prop === 'Fach' ? this.subjectColor(value) : undefined);
-        }
+        const table = tables.find(table => base.contains(table.containerEl));
+        if (table) { this.limitTableWidth(table); this.refitRows(table, this.limitedTables.get(table)); }
+        else this.decorateCells(base);
       }
       // Obsidian tags each property value menu with its key; choice menus get a Notion-style layout.
       for (const box of document.querySelectorAll('.suggestion-container.mod-property-value')) {
@@ -640,8 +643,9 @@ module.exports = class Fehlerfarben extends Plugin {
         box.prepend(header);
       }
       // Native suggestion items remain editable and retain their normal behavior.
-      const allSubjects = this.subjects(true);
-      for (const item of document.querySelectorAll('.suggestion-item')) {
+      const items = document.querySelectorAll('.suggestion-item');
+      const allSubjects = items.length ? this.subjects(true) : [];
+      for (const item of items) {
         const value = item.textContent.trim();
         const dot = ['JA','NEIN','gravierend','mid','leicht'].includes(value);
         const menu = item.closest('.fln-option-menu');
@@ -655,8 +659,25 @@ module.exports = class Fehlerfarben extends Plugin {
         if (COLORS[value] || allSubjects.includes(value)) paint(item, value, dot, dot ? undefined : this.subjectColor(value));
       }
     };
-    let timer;
-    const schedule = () => { clearTimeout(timer); timer = setTimeout(process, 90); };
+    let timer, frame;
+    // Our own changes need no second pass.
+    const run = () => { clearTimeout(timer); process(); observer.takeRecords(); };
+    const nextFrame = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(run); };
+    const observer = new MutationObserver(records => {
+      let text = false;
+      for (const { type, target, addedNodes } of records) {
+        const el = target.nodeType === 1 ? target : target.parentElement;
+        const watched = el?.closest(WATCHED);
+        if (type === 'childList' && (watched ? !el.closest('[contenteditable="true"]') :
+          [...addedNodes].some(node => node.nodeType === 1 && (node.matches(WATCHED) || node.querySelector(WATCHED))))) {
+          // Observers run before the browser paints, so nothing undecorated becomes visible.
+          return run();
+        }
+        text ||= Boolean(watched);
+      }
+      if (text) schedule();
+    });
+    const schedule = () => { clearTimeout(timer); timer = setTimeout(run, 90); };
     this.scheduleRefresh = schedule;
     this.filterPropertySuggestions();
     // At startup the vault is indexed only after plugins load, so the base file is not known before this.
@@ -806,7 +827,7 @@ module.exports = class Fehlerfarben extends Plugin {
     this.registerDomEvent(document, 'scroll', () => this.hideRowTrash(), true);
     this.registerDomEvent(document.documentElement, 'mouseleave', () => this.hideRowTrash());
     this.registerDomEvent(document, 'focusin', () => { this.updateFreeTextMode(); schedule(); });
-    this.registerDomEvent(document, 'focusout', schedule);
+    this.registerDomEvent(document, 'focusout', nextFrame);
     this.registerDomEvent(document, 'input', () => { this.updateFreeTextMode(); schedule(); });
     this.registerDomEvent(document, 'pointerdown', event => {
       if (event.target?.closest?.('.fln-image-controls')) return;
@@ -856,9 +877,9 @@ module.exports = class Fehlerfarben extends Plugin {
       }
     });
     this.register(() => { this.mathStopped = true; document.body.classList.remove('fln-text-edit'); });
-    const observer = new MutationObserver(schedule);
     observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-    this.register(() => { observer.disconnect(); clearTimeout(timer); });
+    this.register(() => { observer.disconnect(); clearTimeout(timer); cancelAnimationFrame(frame); });
+    this.app.workspace.onLayoutReady(() => { if (this.baseFile()) this.prepareMath(); });
     this.app.workspace.onLayoutReady(schedule);
     this.registerEvent(this.app.workspace.on('active-leaf-change', schedule));
     this.statusValues = new Map();
@@ -867,6 +888,7 @@ module.exports = class Fehlerfarben extends Plugin {
       for (const file of this.app.vault.getMarkdownFiles()) this.ensureSingleStatus(file);
     });
     this.registerEvent(this.app.metadataCache.on('changed', file => {
+      if (!this.isErrorEntry(file)) return;
       this.ensureSingleStatus(file);
       for (const state of this.limitedTables.values()) state.layoutDirty = true;
       schedule();
@@ -901,6 +923,7 @@ module.exports = class Fehlerfarben extends Plugin {
     let path = `${stem}.md`, n = 2;
     while (vault.getAbstractFileByPath(path)) path = `${stem} ${n++}.md`;
     const created = await vault.create(normalizePath(path), `---\n${JSON.stringify(data, null, 2)}\n---\n## Erklärung / richtiger Lösungsweg\n\n`);
+    this.newEntryPath = created.path;
     const undo = { type: 'create', path: created.path };
     this.recordUndo(undo);
     const subject = data.Fach[0];
@@ -976,9 +999,28 @@ module.exports = class Fehlerfarben extends Plugin {
     cached.preview.remove(); cached.source.classList.remove('fln-math-source');
     this.mathPreviews.delete(cell);
   }
-  renderTextMath(base, schedule) {
+  prepareMath() {
+    this.mathReady ||= loadMathJax().then(() => {
+      if (!this.mathStopped) { this.mathAvailable = true; this.scheduleRefresh?.(); }
+    }).catch(() => {
+      this.mathReady = null; this.mathFailed = true;
+      document.querySelectorAll('.fln-math-wait').forEach(cell => cell.classList.remove('fln-math-wait'));
+      new Notice('Die Formeldarstellung konnte nicht geladen werden. Der LaTeX-Text bleibt erhalten.');
+    });
+  }
+  decorateCells(base) {
+    this.renderTextMath(base);
+    for (const pill of base.querySelectorAll('.multi-select-pill')) {
+      const prop = pill.closest('[data-property]')?.getAttribute('data-property')?.replace(/^note\./, '');
+      if (!['Fach', 'Klausur', 'Status'].includes(prop)) continue;
+      const value = (pill.querySelector('.multi-select-pill-content')?.textContent || pill.textContent || '').trim();
+      paint(pill, value, prop !== 'Fach', prop === 'Fach' ? this.subjectColor(value) : undefined);
+    }
+  }
+  renderTextMath(base) {
     for (const [cell] of this.mathPreviews) {
-      if (!cell.isConnected || !cell.closest('.fln-base')) this.clearMathPreview(cell);
+      // Rows kept for later (see fitEntryRows) also keep their finished formulas.
+      if (cell.isConnected ? !cell.closest('.fln-base') : !cell.parentElement?.flnKept) this.clearMathPreview(cell);
     }
     let changed = false;
     for (const cell of base.querySelectorAll('.bases-td[data-property]')) {
@@ -998,13 +1040,11 @@ module.exports = class Fehlerfarben extends Plugin {
       const hasMath = parts.some(p => 'math' in p);
       if (!hasMath && !parts.some(p => 'bold' in p) && !lines.some(line => line.marker || line.rows || 'code' in line) && !text.includes('=>') && !text.includes('![[')) continue;
       if (hasMath && !this.mathAvailable) {
-        if (!this.mathReady) {
-          this.mathReady = loadMathJax().then(() => {
-            if (!this.mathStopped) { this.mathAvailable = true; schedule(); }
-          }).catch(() => { this.mathReady = null; new Notice('Die Formeldarstellung konnte nicht geladen werden. Der LaTeX-Text bleibt erhalten.'); });
-        }
+        // Until the renderer is ready, keep the space but do not flash the LaTeX source.
+        if (!this.mathFailed) { cell.classList.add('fln-math-wait'); this.prepareMath(); }
         continue;
       }
+      cell.classList.remove('fln-math-wait');
       const doc = cell.ownerDocument;
       const preview = doc.createElement('div'); preview.className = 'fln-math-preview';
       appendFormattedLines(preview, lines, (parent, line) => this.renderImage(parent, line, async (oldLine, newLine, direction) => {
@@ -1014,9 +1054,9 @@ module.exports = class Fehlerfarben extends Plugin {
       }));
       // Never replace source.textContent: native cell editing must receive the original LaTeX.
       source.classList.add('fln-math-source'); source.parentNode.appendChild(preview);
-      this.mathPreviews.set(cell, { source, preview, text }); changed = true;
+      this.mathPreviews.set(cell, { source, preview, text }); changed ||= hasMath;
     }
-    if (changed && this.mathAvailable) finishRenderMath().then(schedule).catch(() => {});
+    if (changed) finishRenderMath().catch(() => {});
   }
 
   async changeImage(file, prop, oldLine, newLine, direction) {
@@ -1089,7 +1129,15 @@ module.exports = class Fehlerfarben extends Plugin {
     const img = box.createEl('img', { attr: { src: this.app.vault.getResourcePath(file), alt: 'Eingefügtes Bild', draggable: 'false' } });
     const width = Math.max(60, Math.min(1600, Number(match[2]) || 320));
     img.style.width = `${width}px`;
-    img.addEventListener('load', () => this.scheduleRefresh?.(), { once: true });
+    // Reserve the right height at once when the picture has been shown before.
+    const ratios = this.imageRatios ||= new Map();
+    if (ratios.has(file.path)) img.style.aspectRatio = ratios.get(file.path);
+    img.addEventListener('load', () => {
+      ratios.set(file.path, `${img.naturalWidth} / ${img.naturalHeight}`);
+      const row = img.closest('.bases-tr');
+      if (row) row.flnResized = true;
+      this.scheduleRefresh?.();
+    }, { once: true });
     if (!update) return true;
     const controls = box.createDiv('fln-image-controls');
     const fullscreen = controls.createEl('button', { text: 'Vollbild', attr: { 'aria-label': 'Bild im Vollbild öffnen', title: 'Bild im Vollbild öffnen' } });
@@ -1623,11 +1671,34 @@ module.exports = class Fehlerfarben extends Plugin {
         table.activeCell, table.selection
       ]);
       const key = layoutKey();
-      if (!state.layoutDirty && state.layoutKey === key && state.layoutData === table.data) return;
+      if (!state.layoutDirty && state.layoutKey === key && state.layoutData === table.data) {
+        // Bases reads this when it redraws; without it the list would jump back to an old position.
+        if (state.nativeHeight && table.scrollEl) table.lastScroll = { ...table.lastScroll, top: table.scrollEl.scrollTop / state.nativeHeight };
+        return;
+      }
       state.layoutDirty = false;
       try { this.clampColumns(table, state); } catch (_) {}
+      const before = state.layoutData && table.containerEl.isShown() ? this.visibleRows(table, state) : null;
+      const { scrollEl, pendingScroll } = table;
+      const scrollTop = scrollEl?.scrollTop;
+      // Offer every kept row, otherwise Bases builds the visible ones again.
+      if (state.pool) {
+        const kept = [];
+        for (const group of table.data?.groupedData || []) for (const entry of group.entries) {
+          const row = this.keptRow(state, entry.file);
+          if (row) kept.push(row);
+        }
+        table.rows = kept;
+      }
+      // A restored position needs the real heights of everything above it.
+      if (pendingScroll?.top > 0) state.filled = true;
       const result = state.original.apply(table, args);
+      const nativeHeight = parseFloat(table.containerEl.style.height) || 0;
       this.fitEntryRows(table);
+      if (before) this.settleRows(table, state, before, scrollTop, state.layoutData !== table.data);
+      // Bases calculates with equal row heights, so its restored position is only right in those terms.
+      else if (pendingScroll && nativeHeight) scrollEl.scrollTop = nativeHeight * pendingScroll.top;
+      state.nativeHeight = nativeHeight;
       state.layoutKey = layoutKey();
       state.layoutData = table.data;
       return result;
@@ -1680,11 +1751,27 @@ module.exports = class Fehlerfarben extends Plugin {
         return result;
       };
     }
+    // Late size changes (pictures, fonts, editing) are corrected before the next paint.
+    state.observed = new WeakSet();
+    state.resize = new ResizeObserver(entries => {
+      let changed = false;
+      for (const row of new Set(entries.map(entry => entry.target.parentElement))) {
+        const item = table.rows.find(item => item.el === row);
+        const height = item?.flnHeight && this.rowHeight(table, item);
+        if (!height || height === item.flnHeight) continue;
+        item.flnHeight = height; changed = true;
+      }
+      if (changed) this.refitRows(table, state, () => this.placeRows(table, state));
+    });
     this.limitedTables.set(table, state);
     table.updateVirtualDisplay();
     state.saved = new Map(state.intended);
   }
-  fitEntryRows(table) {
+  keptRow(state, file) {
+    const row = state.pool?.get(file);
+    return row?.entry?.file === file ? row : null;
+  }
+  fitEntryRows(table, complete = false) {
     const state = this.limitedTables.get(table);
     const groups = table.data?.groupedData;
     const Row = table.rows?.[0]?.constructor || state?.Row;
@@ -1694,39 +1781,98 @@ module.exports = class Fehlerfarben extends Plugin {
     const properties = table.data.properties;
     const widths = properties.map(prop => table.columnInfo[prop].getWidth(table.minColWidth, table.maxColWidth));
     const width = widths.reduce((sum, value) => sum + value, 0);
-    // Bases assumes equal heights. Keep every entry mounted so its native editor
-    // and hit testing remain available after the rows are measured individually.
-    const pool = [...table.rows, ...table.unusedRows];
-    const byFile = new Map(pool.map(row => [row.entry?.file, row]));
-    const rows = []; state.rowGeometry = [];
+    const layout = [widths, properties, this.settings.fontSize, this.mathAvailable].join('|');
+    // Bases assumes equal heights and drops rows outside the viewport. Keep every row,
+    // so that a change only costs the rows it touches.
+    const pool = state.pool ||= new Map();
+    const native = new Set(table.rows);
+    for (const row of [...table.unusedRows, ...table.rows]) if (row.entry) pool.set(row.entry.file, row);
+    const set = (el, key, value) => { if (el.style[key] !== value) el.style[key] = value; };
+    // All writes first, then all measurements, then the positions: one layout instead of one per row.
+    const rows = [];
+    // While a width is being dragged, only follow with the rows around the visible part.
+    const near = state.layout && state.layout !== layout ? this.visibleRows(table, state, table.scrollEl.clientHeight) : null;
+    const waiting = new Set();
+    let budget = complete ? 25 : 0;
+    // On opening, build the first screens at once and the rest in small steps right after.
+    const limit = state.filled ? Infinity : state.limit ||= 30;
+    let index = 0, postponed = 0;
+    const visibleGroups = groups.map((group, groupIdx) => {
+      if (table.isGroupCollapsed(group)) return [];
+      const { tbodyEl } = table.groups[groupIdx];
+      return group.entries.map(entry => {
+        let row = this.keptRow(state, entry.file);
+        if (!row && index++ >= limit) { postponed++; return null; }
+        if (!row) { row = new Row(table); pool.set(entry.file, row); }
+        // Bases cells compare their value first, so an unchanged row costs nothing here.
+        if (row.entry !== entry || row.flnProperties !== properties) { row.render(entry, properties); row.flnProperties = properties; }
+        if (near && row.flnHeight && row.flnWidths !== layout && !near.has(entry.file) && budget-- <= 0) waiting.add(row);
+        if (native.has(row) || (row.flnWidths !== layout && !waiting.has(row))) { row.virtualize(widths, 0, width); row.flnWidths = layout; }
+        row.el.flnKept = true;
+        if (row.el.parentNode !== tbodyEl) tbodyEl.appendChild(row.el);
+        if (!waiting.has(row)) set(row.el, 'width', `${width}px`);
+        rows.push(row);
+        return row;
+      });
+    });
+    const shown = new Set(rows);
+    for (const [file, row] of pool) {
+      if (shown.has(row)) continue;
+      row.el.remove();
+      if (row.entry?.file !== file || this.app.vault.getAbstractFileByPath(file.path) !== file) {
+        pool.delete(file);
+        for (const cell of row.cells) this.clearMathPreview(cell.el);
+      }
+    }
+    this.decorateCells(table.containerEl);
+    const stale = rows.filter(row => {
+      if (waiting.has(row)) return false;
+      const content = `${layout}|${row.el.textContent}`;
+      if (row.flnContent === content && row.flnHeight && !row.el.flnResized) return false;
+      row.el.flnResized = false;
+      row.flnContent = content;
+      return true;
+    });
+    for (const row of stale) row.el.classList.add('fln-measuring');
+    for (const row of stale) row.flnHeight = this.rowHeight(table, row);
+    for (const row of stale) row.el.classList.remove('fln-measuring');
+    for (const row of rows) for (const cell of row.cells) if (!state.observed.has(cell)) { state.observed.add(cell); state.resize.observe(cell.el); }
+    const estimate = postponed ? Math.round(rows.reduce((sum, row) => sum + row.flnHeight, 0) / (rows.length || 1)) || 60 : 0;
+    state.groups = visibleGroups; state.estimate = estimate;
+    table.rows = rows;
+    table.unusedRows = [];
+    clearTimeout(state.settling);
+    if (!waiting.size) state.layout = layout;
+    else state.settling = setTimeout(() => {
+      if (this.limitedTables.get(table) === state) this.refitRows(table, state, () => this.fitEntryRows(table, true));
+    }, complete ? 0 : 150);
+    if (!postponed) state.filled = true;
+    else if (!state.filling) state.filling = requestAnimationFrame(() => setTimeout(() => {
+      state.filling = null;
+      if (this.limitedTables.get(table) === state) this.refitRows(table, state);
+    }));
+    this.placeRows(table, state);
+  }
+  // Moves the measured rows to their places. Changes no row's contents or width.
+  placeRows(table, state) {
     const set = (el, key, value) => { if (el.style[key] !== value) el.style[key] = value; };
     const gap = parseFloat(getComputedStyle(table.containerEl).getPropertyValue('--bases-table-group-gap')) || 10;
+    state.rowGeometry = [];
     let groupTop = 0;
-    groups.forEach((group, groupIdx) => {
+    state.groups.forEach((rows, groupIdx) => {
       const view = table.groups[groupIdx];
       const geometry = state.rowGeometry[groupIdx] = [];
       let top = 0;
-      if (!table.isGroupCollapsed(group)) {
-        for (const entry of group.entries) {
-          let row = byFile.get(entry.file);
-          if (!row) { row = new Row(table); row.render(entry, properties); }
-          row.virtualize(widths, 0, width);
-          if (row.el.parentNode !== view.tbodyEl) view.tbodyEl.appendChild(row.el);
-          set(row.el, 'width', `${width}px`);
-          const height = Math.max(table.getRowBaseHeight(), ...row.cells.map(cell => Math.ceil(cell.el.scrollHeight))) + 1;
-          set(row.el, 'height', `${height}px`);
-          set(row.el, 'top', `${top}px`);
-          geometry.push({ top, height }); top += height; rows.push(row);
-        }
+      for (const row of rows) {
+        const height = row ? row.flnHeight : state.estimate;
+        if (row) { set(row.el, 'height', `${height}px`); set(row.el, 'top', `${top}px`); }
+        geometry.push({ top, height, row }); top += height;
       }
       set(view.tbodyEl, 'height', `${top}px`);
       set(view.tableEl, 'top', `${groupTop}px`);
-      groupTop += view.selfHeight + top + (groupIdx < groups.length - 1 ? gap : 0);
+      geometry.offset = groupTop + view.childStart;
+      groupTop += view.selfHeight + top + (groupIdx < state.groups.length - 1 ? gap : 0);
     });
-    table.rows = rows;
-    table.unusedRows = pool.filter(row => !rows.includes(row));
-    for (const row of table.unusedRows) row.el.remove();
-    table.unusedRows = table.unusedRows.slice(0, 10);
     set(table.containerEl, 'height', `${groupTop}px`);
     // Native redraws briefly restore fixed row heights. Keep the measured extent
     // so the browser does not clamp the scroll position during that redraw.
@@ -1739,6 +1885,58 @@ module.exports = class Fehlerfarben extends Plugin {
       if (!first || !last) continue;
       set(el, 'insetBlockStart', `${first.top}px`);
       set(el, 'height', `${last.top + last.height - first.top - (range ? 0 : 1)}px`);
+    }
+  }
+  // New sizes above the visible part must not move what you are looking at.
+  refitRows(table, state, fit = () => this.fitEntryRows(table)) {
+    if (!table.containerEl.isShown()) return;
+    const before = this.visibleRows(table, state), { scrollTop } = table.scrollEl;
+    fit();
+    if (before.size) this.settleRows(table, state, before, scrollTop, false);
+  }
+  rowHeight(table, row) {
+    return Math.max(table.getRowBaseHeight(), ...row.cells.map(cell => Math.ceil(cell.el.scrollHeight))) + 1;
+  }
+  // Rows on screen with their distance from the top of the list, from the last measurement.
+  visibleRows(table, state, margin = 0) {
+    const result = new Map();
+    const from = table.scrollEl.scrollTop - margin, to = from + table.scrollEl.clientHeight + 2 * margin;
+    for (const group of state.rowGeometry || []) for (const { top, height, row } of group) {
+      const y = group.offset + top;
+      if (row && y < to && y + height > from) result.set(row.entry.file, { row, y });
+    }
+    return result;
+  }
+  // After new data: keep the entries you are looking at in place and let the others glide.
+  settleRows(table, state, before, scrollTop, animate = true) {
+    const { scrollEl } = table;
+    if (animate) this.hideRowTrash();
+    let scroll = scrollTop;
+    if (scrollTop > 0 && !this.releaseDeletionScroll) {
+      const position = new Map();
+      for (const group of state.rowGeometry) for (const { top, row } of group) if (row) position.set(row.entry.file, group.offset + top);
+      const first = [...before.keys()][0];
+      const shifts = [...before].filter(([file]) => position.has(file)).map(([file, { y }]) => Math.round(position.get(file) - y));
+      // Follow the first visible row, or the second if the first one itself was moved elsewhere.
+      const shift = shifts.length > 1 && Math.abs(shifts[1]) < Math.abs(shifts[0]) ? shifts[1] : shifts[0] || 0;
+      // A new sort order moves every row differently; then the scroll position simply stays.
+      if (animate ? shifts.filter(value => value === shift).length * 2 >= before.size : position.has(first)) scroll = scrollTop + (animate ? shift : shifts[0]);
+    }
+    if (scrollEl.scrollTop !== scroll) scrollEl.scrollTop = Math.max(0, scroll);
+    if (!animate || reducedMotion()) return;
+    const delta = scrollEl.scrollTop - scrollTop;
+    for (const [file, { row, y }] of this.visibleRows(table, state)) {
+      if (row.el.contains(document.activeElement)) continue;
+      const old = before.get(file);
+      const move = old ? old.y - y + delta : 0;
+      const options = { duration: 180, easing: 'cubic-bezier(.2, 0, 0, 1)' };
+      if (!old) row.el.animate([{ opacity: 0 }, { opacity: 1 }], options);
+      else if (Math.abs(move) > 1) row.el.animate([{ transform: `translateY(${move}px)` }, { transform: 'none' }], options);
+      if (file.path === this.newEntryPath) {
+        this.newEntryPath = null;
+        row.el.classList.add('fln-new-entry');
+        row.el.addEventListener('animationend', event => { if (event.animationName === 'fln-new-entry') row.el.classList.remove('fln-new-entry'); });
+      }
     }
   }
   setCustomWidths(table, widths) {
@@ -1776,6 +1974,18 @@ module.exports = class Fehlerfarben extends Plugin {
         .sort((a, b) => (b === DESCRIPTION) - (a === DESCRIPTION) || widths[properties.indexOf(b)] - widths[properties.indexOf(a)]);
       for (const property of [...changed, ...rest]) {
         if (excess <= 0) break;
+        if (property !== DESCRIPTION && !changed.includes(property)) {
+          // Narrow window: lower the widest columns together instead of crushing a single one.
+          const others = rest.filter(name => name !== DESCRIPTION).map(name => properties.indexOf(name));
+          const target = others.reduce((sum, i) => sum + widths[i], 0) - excess;
+          let low = min, high = Math.max(...others.map(i => widths[i]));
+          while (high - low > .5) {
+            const level = (low + high) / 2;
+            if (others.reduce((sum, i) => sum + Math.min(widths[i], level), 0) > target) high = level; else low = level;
+          }
+          for (const i of others) if (widths[i] > low) infos[i].customWidth = widths[i] = Math.floor(low);
+          break;
+        }
         const i = properties.indexOf(property);
         const floor = property === DESCRIPTION ? DESCRIPTION_MIN : min;
         const cut = Math.min(excess, Math.max(0, widths[i] - floor));
@@ -1787,6 +1997,25 @@ module.exports = class Fehlerfarben extends Plugin {
       }
     }
     state.applied = new Map(properties.map((property, i) => [property, infos[i].customWidth]));
+  }
+  releaseTable(table, state) {
+    this.limitedTables.delete(table);
+    state.resize?.disconnect();
+    clearTimeout(state.settling);
+    table.updateVirtualDisplay = state.original;
+    table.getCellRect = state.originalCellRect;
+    table.getClosestCellIndexWithinGroup = state.originalClosestCell;
+    if (state.originalSave) table.saveColumnSizes = state.originalSave;
+    if (state.originalTransaction) table.createTransaction = state.originalTransaction;
+    table.containerEl.classList.remove('fln-auto-rows');
+    table.containerEl.style.minHeight = state.originalMinHeight;
+    for (const row of table.rows) row.el.style.removeProperty('height');
+    for (const row of state.pool?.values() || []) {
+      for (const key of ['flnHeight', 'flnWidths', 'flnContent', 'flnProperties']) delete row[key];
+      delete row.el.flnKept;
+      for (const cell of row.cells) this.clearMathPreview(cell.el);
+    }
+    this.setCustomWidths(table, state.intended);
   }
   openTables() {
     const tables = [];
@@ -1990,15 +2219,7 @@ module.exports = class Fehlerfarben extends Plugin {
     this.releaseDeletionScroll?.();
     this.imageFullscreen?.close();
     for (const [table, state] of this.limitedTables || []) {
-      table.updateVirtualDisplay = state.original;
-      table.getCellRect = state.originalCellRect;
-      table.getClosestCellIndexWithinGroup = state.originalClosestCell;
-      table.containerEl.classList.remove('fln-auto-rows');
-      table.containerEl.style.minHeight = state.originalMinHeight;
-      for (const row of [...table.rows, ...table.unusedRows]) row.el.style.removeProperty('height');
-      if (state.originalSave) table.saveColumnSizes = state.originalSave;
-      if (state.originalTransaction) table.createTransaction = state.originalTransaction;
-      this.setCustomWidths(table, state.intended);
+      this.releaseTable(table, state);
       try { table.updateVirtualDisplay(); } catch (_) {}
     }
     document.querySelectorAll('.fln-option-header, .fln-option-trash').forEach(x => x.remove());

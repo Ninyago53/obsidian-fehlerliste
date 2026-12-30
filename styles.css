@@ -116,6 +116,11 @@ body.fln-text-edit .suggestion-popover { display: none !important; }
 .fln-line-content { min-width: 0; }
 .fln-indented-line:has(mjx-container) { column-gap: 0.35em; }
 
+/* Rows outside the viewport stay in place but cost no layout or paint. */
+.fln-auto-rows .bases-tbody .bases-tr { content-visibility: auto; }
+.fln-auto-rows .bases-tbody .bases-tr.fln-measuring { content-visibility: visible; }
+.fln-base .fln-math-wait:not(:focus-within) .bases-metadata-value * { color: transparent !important; }
+
 /* Glass surfaces, confined to this database and its own dialogs. */
 .fln-shell, .fln-glass-modal {
   --fln-glass: color-mix(in srgb, var(--background-primary) 76%, transparent);
@@ -178,7 +183,6 @@ body.fln-text-edit .suggestion-popover { display: none !important; }
   border: 1px solid color-mix(in srgb, var(--fln-dot) 24%, transparent) !important;
   border-radius: 10px; padding: 2px 9px; font-size: .94em; font-weight: 450;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.65), 0 2px 6px rgba(25,45,75,.025);
-  backdrop-filter: blur(12px) saturate(1.2); -webkit-backdrop-filter: blur(12px) saturate(1.2);
 }
 .theme-dark .fln-pill.fln-pill.fln-pill {
   color: color-mix(in srgb, var(--text-normal) 76%, var(--fln-dot)) !important;
@@ -226,7 +230,7 @@ body.fln-text-edit .suggestion-popover { display: none !important; }
 .fln-hidden-subject { display: none !important; }
 @media (prefers-reduced-transparency: reduce) {
   .fln-shell, .fln-glass-modal { --fln-glass: var(--background-primary); }
-  .fln-glass-modal, .fln-shell .bases-header, .fln-pill.fln-pill.fln-pill { backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .fln-glass-modal, .fln-shell .bases-header { backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
 
 /* A shared inner edge for toolbar and table; no padding added to the virtual viewport. */
@@ -263,11 +267,11 @@ body.fln-text-edit .suggestion-popover { display: none !important; }
 
 /* Row trash: floats over the space after the last column of the hovered entry. */
 .fln-row-trash {
-  position: fixed; z-index: var(--layer-popover); display: none;
+  position: fixed; z-index: var(--layer-popover); display: flex; opacity: 0; pointer-events: none;
   width: 28px; height: 28px; padding: 4px; align-items: center; justify-content: center;
   color: var(--text-faint); background: transparent; box-shadow: none;
 }
-.fln-row-trash.is-visible { display: flex; }
+.fln-row-trash.is-visible { opacity: 1; pointer-events: auto; }
 .fln-row-trash:hover { color: var(--text-error); background: var(--background-modifier-hover); }
 .fln-row-trash svg { width: 16px; height: 16px; }
 
@@ -400,3 +404,18 @@ pre.fln-code code { font: inherit; color: inherit; white-space: inherit; backgro
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
+
+/* Short, quiet transitions. Moving rows are animated in main.js (settleRows). */
+@media (prefers-reduced-motion: no-preference) {
+  .fln-shell .fln-tool, .fln-glass-modal button, .fln-filter-panel label, .fln-option-menu .fln-option-trash, .fln-row-trash {
+    transition: background-color .12s ease-out, color .12s ease-out, opacity .12s ease-out, box-shadow .12s ease-out, transform .12s ease-out;
+  }
+  .fln-shell .fln-tool:active, .fln-glass-modal button:active { transform: scale(.97); }
+  .fln-shell .fln-auto-rows { animation: fln-fade .16s ease-out; }
+  .fln-filter-panel { animation: fln-pop .13s ease-out; transform-origin: top left; }
+  .fln-glass-modal { animation: fln-pop .16s ease-out; }
+  .fln-base .fln-new-entry { animation: fln-new-entry 1.4s ease-out; }
+}
+@keyframes fln-fade { from { opacity: 0; } }
+@keyframes fln-pop { from { opacity: 0; transform: translateY(-4px) scale(.985); } }
+@keyframes fln-new-entry { from { background-color: color-mix(in srgb, var(--interactive-accent) 18%, transparent); } }

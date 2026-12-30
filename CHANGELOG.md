@@ -1,5 +1,15 @@
 # Änderungen
 
+## 1.7.0
+
+Flüssigere Tabelle:
+
+- Die Liste springt nach einer Änderung nicht mehr nach oben, sondern bleibt bei den Einträgen, die gerade zu sehen sind.
+- Änderungen, Filter und neue Einträge bauen nur noch betroffene Zeilen neu auf. Beim Öffnen erscheinen zuerst die sichtbaren Zeilen.
+- Roher LaTeX-Text und farblose Felder blitzen nicht mehr kurz auf. Bilder reservieren ihren Platz, Zeilen wachsen beim Tippen sofort mit.
+- Kurze Übergänge für verschobene und neue Zeilen, Dialoge und Knöpfe. Die Systemeinstellung „Bewegung reduzieren“ wird beachtet.
+- In schmalen Fenstern werden die Spalten gleichmäßig schmaler, statt dass eine einzelne zusammengedrückt wird.
+
 ## 1.6.4
 
 - Ist der Schnellfilter auf bestimmte Fächer eingestellt, wird das Fach eines neu eingetragenen Fehlers dort automatisch ergänzt. Ohne Fachfilter bleibt der Schnellfilter unverändert.
